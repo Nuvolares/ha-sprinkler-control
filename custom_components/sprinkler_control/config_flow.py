@@ -158,6 +158,14 @@ class SprinklerOptionsFlow(OptionsFlow):
             "name": "", "enabled": True, "days": [0, 2, 4], "interval_days": 0, "starts": ["06:00"], "zones": []}
         steps = {s["zone"]: s["minutes"] for s in prog.get("zones", [])}
         zones = list(self._data.zones.values())
+        # HA shows a field's key as its label when there is no translation, so the
+        # per-zone minute fields are keyed by the zone's name (made unique if needed).
+        keys: dict[str, str] = {}
+        for z in zones:
+            key = f"{z['name']} (minutes)"
+            if key in keys.values():
+                key = f"{z['name']} – {z['entity']} (minutes)"
+            keys[z["id"]] = key
         errors: dict[str, str] = {}
         if user_input is not None:
             starts = [s.strip() for s in str(user_input.get("starts", "")).replace(";", ",").split(",") if s.strip()]
@@ -168,8 +176,8 @@ class SprinklerOptionsFlow(OptionsFlow):
             days = [int(d) for d in user_input.get("days", [])]
             if not interval and not days:
                 errors["days"] = "no_days"
-            new_steps = [{"zone": z["id"], "minutes": user_input.get(f"zone_{z['id']}") or 0}
-                         for z in zones if (user_input.get(f"zone_{z['id']}") or 0) > 0]
+            new_steps = [{"zone": z["id"], "minutes": user_input.get(keys[z["id"]]) or 0}
+                         for z in zones if (user_input.get(keys[z["id"]]) or 0) > 0]
             if not new_steps:
                 errors["base"] = "no_zones"
             if not errors:
@@ -196,12 +204,10 @@ class SprinklerOptionsFlow(OptionsFlow):
             vol.Required("starts", default=", ".join(prog.get("starts") or ["06:00"])): selector.TextSelector(),
         }
         for z in zones:
-            schema[vol.Optional(f"zone_{z['id']}", default=float(steps.get(z["id"], 0)))] = selector.NumberSelector(
+            schema[vol.Optional(keys[z["id"]], default=float(steps.get(z["id"], 0)))] = selector.NumberSelector(
                 selector.NumberSelectorConfig(min=0, max=float(z.get("max_minutes") or 240), step=1,
                                               unit_of_measurement="min", mode=selector.NumberSelectorMode.BOX))
-        zone_names = "\n".join(f"- `zone_{z['id']}`: {z['name']}" for z in zones)
-        return self.async_show_form(step_id="schedule_edit", data_schema=vol.Schema(schema), errors=errors,
-                                    description_placeholders={"zones": zone_names or "no zones yet"})
+        return self.async_show_form(step_id="schedule_edit", data_schema=vol.Schema(schema), errors=errors)
 
     async def async_step_schedule_remove(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         if user_input is not None:

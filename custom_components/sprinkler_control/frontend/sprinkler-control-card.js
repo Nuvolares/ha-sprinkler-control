@@ -14,7 +14,7 @@
  * The same settings are under Settings → Devices & services → Sprinkler Control → Configure.
  */
 
-const VERSION = "0.2.1";
+const VERSION = "0.2.2";
 const DOMAIN = "sprinkler_control";
 const DAYS = ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"];
 const Base = typeof HTMLElement !== "undefined" ? HTMLElement : class {};
@@ -306,6 +306,14 @@ ha-card.full { padding: 10px 12px 8px; }
 button { font: inherit; color: inherit; background: none; border: 0; padding: 0; margin: 0; cursor: pointer; -webkit-tap-highlight-color: transparent; }
 button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 1px; }
 button:disabled { cursor: default; }
+/* button (same as the Climate Settings card's tile) */
+.btn { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; width: 100%; height: 100%; min-height: 112px;
+  padding: 12px; box-sizing: border-box; text-align: center; transition: background .15s; }
+.btn:hover { background: var(--sc-soft); }
+.btn:active { background: color-mix(in srgb, var(--primary-color) 12%, transparent); }
+.btn ha-icon { --mdc-icon-size: 40px; color: var(--primary-color); }
+.btn.on ha-icon { animation: spray 1.6s ease-in-out infinite; }
+.btn .tn { font-size: .95rem; font-weight: 500; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* tile */
 .tile { display: flex; align-items: center; gap: 10px; width: 100%; height: 100%; min-height: 56px; padding: 10px 12px; text-align: left; box-sizing: border-box; }
 .tile:hover { background: var(--sc-soft); }
@@ -390,7 +398,6 @@ input[type=range] { width: 100%; accent-color: var(--sc-water); }
 .hist .t { color: var(--sc-muted); }
 .hist .r { font-weight: 600; text-transform: capitalize; }
 .r.skipped, .r.failed, .r.safety_close { color: var(--warning-color, #f7a23b); }
-.ver { position: absolute; right: 8px; bottom: 0; font-size: .55rem; opacity: .35; pointer-events: none; }
 .err { padding: 10px 4px; color: var(--sc-muted); font-size: .85rem; }
 .toast { position: sticky; bottom: 6px; z-index: 3; margin-top: 8px; padding: 8px 12px; border-radius: 10px; font-size: .82rem;
   background: var(--error-color, #db4437); color: #fff; box-shadow: 0 6px 20px rgba(0,0,0,.25); }
@@ -807,16 +814,13 @@ class SprinklerControlSettingsCard extends Base {
   _render() {
     if (!this._config) return;
     const full = this._config.display === "full";
-    const ver = `<div class="ver">${VERSION}</div>`;
     if (full) {
-      this.shadowRoot.innerHTML = `<style>${SET_CSS}</style><ha-card class="full"><div data-panel></div>${ver}</ha-card>`;
+      this.shadowRoot.innerHTML = `<style>${SET_CSS}</style><ha-card class="full"><div data-panel></div></ha-card>`;
       this._panel = new SettingsPanel(this.shadowRoot, this, { title: this._config.title });
       this._panel.render();
     } else {
-      this.shadowRoot.innerHTML = `<style>${SET_CSS}</style><ha-card><button class="tile" data-open>
-        <span class="ti"><ha-icon icon="mdi:sprinkler-variant"></ha-icon></span>
-        <span class="tx"><span class="tn"></span><span class="tsub"></span></span>
-        <ha-icon class="chev" icon="mdi:chevron-right"></ha-icon></button>${ver}</ha-card>`;
+      this.shadowRoot.innerHTML = `<style>${SET_CSS}</style><ha-card><button class="btn" data-open aria-haspopup="dialog">
+        <ha-icon icon="mdi:sprinkler-variant"></ha-icon><span class="tn"></span></button></ha-card>`;
       this.shadowRoot.querySelector("[data-open]").onclick = () => this._openPopup();
       this._renderTile();
     }
@@ -827,16 +831,11 @@ class SprinklerControlSettingsCard extends Base {
     const tn = this.shadowRoot.querySelector(".tn");
     if (!tn) return;
     tn.textContent = this._config.title;
-    const sub = this.shadowRoot.querySelector(".tsub");
-    const ti = this.shadowRoot.querySelector(".ti");
-    if (!hub.data) {
-      sub.textContent = hub.error ? "Integration not set up" : "Loading…";
-      return;
-    }
-    const s = systemStatus(hub.data, hub.now());
-    sub.textContent = s.text;
-    sub.classList.toggle("on", s.on);
-    ti.classList.toggle("on", s.on);
+    const btn = this.shadowRoot.querySelector(".btn");
+    // Status goes in the hover text only, so the button looks like the Climate Settings one.
+    const s = hub.data ? systemStatus(hub.data, hub.now()) : { text: hub.error ? "Integration not set up" : "Loading…", on: false };
+    btn.title = `${this._config.title}: ${s.text}`;
+    btn.classList.toggle("on", s.on);
   }
 
   _openPopup() {

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.2
+
+- Settings card: the tile is now a centred button (big icon, name below), the same as the Climate Settings card's tile. The status shows when you hover over it.
+- Removed the version label from the cards.
+- Configure → Schedules: each zone's minutes field is now labelled with the zone's name.
+
 ## 0.2.1
 
 - Settings card, Zones tab: **Add zone** picks any valve that isn't a zone yet, and each zone has a **Remove** button. Removing a zone takes it out of every schedule. Zones were never fixed: you can also add and remove them under Configure → Zones.

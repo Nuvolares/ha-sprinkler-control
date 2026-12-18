@@ -138,7 +138,7 @@
       },
       "schedule_edit": {
         "title": "Schedule",
-        "description": "Zones run one after another, in the order listed. Set a zone to 0 minutes to leave it out.\n{zones}",
+        "description": "Zones run one after another, in the order listed. Set a zone to 0 minutes to leave it out.",
         "data": {
           "name": "Name",
           "enabled": "Water automatically",
