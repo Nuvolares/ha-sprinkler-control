@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.1
+
+- Brand icon: a sprinkler head with spray arcs on a lawn.
+- Fix: deleting a schedule from the card failed. The delete command's `id` collided with the websocket message id; it is now `item`.
+- The outdoor temperature picker no longer offers CPU, battery and 3D printer temperatures.
+
 ## 0.1.0
 
 First release.

@@ -9,7 +9,7 @@
  * Long-press (or right-click): settings for the zone, the schedules, the rain rules and history.
  */
 
-const VERSION = "0.1.0";
+const VERSION = "0.1.1";
 const DOMAIN = "sprinkler_control";
 const DAYS = ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"];
 const HOLD_MS = 500;
@@ -644,7 +644,7 @@ class SprinklerControlDialog extends Base {
     }));
     $$("[data-pdel]").forEach((b) => (b.onclick = () => {
       if (confirm(`Delete the schedule "${prog(b.dataset.pdel).name}"?`)) {
-        this._ws({ type: `${DOMAIN}/delete`, kind: "program", id: b.dataset.pdel });
+        this._ws({ type: `${DOMAIN}/delete`, kind: "program", item: b.dataset.pdel });
       }
     }));
     $$("[data-delay]").forEach((b) => (b.onclick = () => this._save("rain_delay", { hours: Number(b.dataset.delay) })));

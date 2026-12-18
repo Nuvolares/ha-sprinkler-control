@@ -6,11 +6,12 @@
   sprinkler_control/run        {zone|program, minutes} -> start (any user)
   sprinkler_control/stop       {zone?}                 -> stop one zone or everything (any user)
   sprinkler_control/save       {kind, data}            -> zone / program / settings / rain_delay (admin)
-  sprinkler_control/delete     {kind, id}              -> zone / program (admin)
+  sprinkler_control/delete     {kind, item}              -> zone / program (admin)
 """
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 import voluptuous as vol
@@ -40,7 +41,10 @@ def _options(hass: HomeAssistant) -> dict[str, list[dict[str, str]]]:
         "weather": pick(lambda s: s.domain == "weather"),
         "rain_sensor": pick(lambda s: s.domain == "binary_sensor" and s.attributes.get("device_class") in ("moisture", None)
                             and ("rain" in s.entity_id or "moisture" in s.entity_id)),
-        "temp_sensor": pick(lambda s: s.domain == "sensor" and s.attributes.get("device_class") == "temperature"),
+        # outdoor-ish temperatures only: no CPUs, batteries, 3D printers or device internals
+        "temp_sensor": pick(lambda s: s.domain == "sensor" and s.attributes.get("device_class") == "temperature"
+                            and not re.search(r"cpu|processor|thermal|battery|device_temperature|nozzle|_bed_|_ams_|chamber",
+                                              s.entity_id)),
         "valves": pick(lambda s: s.domain == "valve"),
         "notify": [{"id": n, "name": n.removeprefix("mobile_app_").replace("_", " ").title()} for n in notify],
     }
@@ -164,7 +168,7 @@ async def ws_save(hass, connection, msg):
 @websocket_api.websocket_command({
     vol.Required("type"): f"{DOMAIN}/delete",
     vol.Required("kind"): vol.In(["zone", "program"]),
-    vol.Required("id"): str,
+    vol.Required("item"): str,   # not "id": that is the websocket message id
 })
 @websocket_api.require_admin
 @websocket_api.async_response
@@ -172,9 +176,9 @@ async def ws_save(hass, connection, msg):
 async def ws_delete(hass, connection, msg):
     ctl = _ctl(hass)
     if msg["kind"] == "zone":
-        if ctl.runner.current and ctl.runner.current["zone"] == msg["id"]:
-            await ctl.runner.stop_zone(msg["id"])
-        await ctl.data.delete_zone(msg["id"])
+        if ctl.runner.current and ctl.runner.current["zone"] == msg["item"]:
+            await ctl.runner.stop_zone(msg["item"])
+        await ctl.data.delete_zone(msg["item"])
     else:
-        await ctl.data.delete_program(msg["id"])
+        await ctl.data.delete_program(msg["item"])
     return None
