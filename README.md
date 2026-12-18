@@ -6,11 +6,14 @@ Schedules, rain rules and safe run times for sprinkler valves in Home Assistant,
 
 Go to **Settings → Devices & services → Sprinkler Control → Configure**:
 
-- **Zones:** which valve, its name, how long a tap waters, and a safety maximum.
-- **Schedules:** days or every N days, start times, and minutes per zone. Zones water one after another, in order.
+- **Water now:** water one zone, run a schedule now, or stop everything.
+- **Zones:** add or remove a zone; for each one, its valve, name, icon, how long a tap waters (Tap run) and a safety maximum (Max run).
+- **Schedules:** days or every N days, start times, which sprinklers it waters, and minutes for each. They water one after another, in order.
 - **Rain & rules:** rain forecast, rain sensor, freeze limit, seasonal %, which phones are notified, and the pause between zones.
+- **Rain delay:** pause all scheduled watering for some days, or clear the pause.
+- **History:** the last runs and skips.
 
-The settings card shows and edits the same settings.
+The settings card shows and edits the same settings. Everything the card can do, you can also do here or on the device page, so the card is optional.
 
 ## Zone buttons
 
@@ -55,6 +58,13 @@ It has four tabs:
 | `sensor.sprinkler_control_status` | `idle`, or the zone that is watering. Attributes: end time, queue, rain delay. |
 | `switch.<schedule>` | Turns the schedule on or off. |
 | `sensor.<schedule>_next_run` | The schedule's next start. |
+| `button.water_<zone>` | Waters the zone for its Tap run minutes. |
+| `button.run_<schedule>_now` | Runs the schedule now. |
+| `button.sprinkler_control_stop_all` | Stops everything. |
+| `number.sprinkler_control_seasonal_adjustment` | The seasonal % applied to scheduled minutes. |
+| `number.sprinkler_control_rain_delay` | Days left without watering. Set it to pause, `0` to clear. |
+
+New zones and schedules get their entities automatically; removed ones go away.
 
 | Service | What it does |
 |---|---|

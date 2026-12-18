@@ -4,7 +4,7 @@ from __future__ import annotations
 
 DOMAIN = "sprinkler_control"
 NAME = "Sprinkler Control"
-VERSION = "0.2.3"
+VERSION = "0.3.0"
 
 STORAGE_KEY = DOMAIN
 STORAGE_VERSION = 1
@@ -17,7 +17,7 @@ SIGNAL_STATE = f"{DOMAIN}_state"            # what is running changed
 FRONTEND_FILE = "sprinkler-control-card.js"
 FRONTEND_URL = f"/{DOMAIN}/{FRONTEND_FILE}"
 
-PLATFORMS = ["sensor", "switch"]
+PLATFORMS = ["button", "number", "sensor", "switch"]
 
 # Entity domains a zone can control.
 VALVE_DOMAINS = ("valve", "switch")

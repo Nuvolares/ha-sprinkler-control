@@ -51,7 +51,7 @@ class SprinklerData:
         self.settings: dict[str, Any] = dict(DEFAULT_SETTINGS)
         self.history: list[dict[str, Any]] = []   # last runs / skips, newest first
         self.run_state: dict[str, Any] = {}       # persisted runner state (see runner.py)
-        self.on_structure_change = None           # set by __init__: programs added/removed
+        self.on_structure_change = None           # set by __init__: zones or programs added/removed
 
     async def async_load(self) -> None:
         raw = await self._store.async_load() or {}
@@ -104,6 +104,8 @@ class SprinklerData:
                 **DEFAULT_ZONE}
         self.zones[zone["id"]] = zone
         await self.async_save()
+        if self.on_structure_change:
+            self.on_structure_change()
         return zone
 
     async def save_zone(self, data: dict[str, Any]) -> dict[str, Any]:
@@ -128,6 +130,8 @@ class SprinklerData:
         for p in self.programs.values():
             p["zones"] = [s for s in p.get("zones", []) if s.get("zone") != zone_id]
         await self.async_save()
+        if self.on_structure_change:
+            self.on_structure_change()
 
     # ---------------- programs ----------------
     async def save_program(self, data: dict[str, Any]) -> dict[str, Any]:

@@ -19,8 +19,9 @@ import voluptuous as vol
 from homeassistant.components.frontend import add_extra_js_url
 from homeassistant.components.http import StaticPathConfig
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant, ServiceCall
+from homeassistant.core import HomeAssistant, ServiceCall, callback
 from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers.event import async_call_later
 from homeassistant.helpers.start import async_at_started
 from homeassistant.helpers.typing import ConfigType
 
@@ -98,7 +99,23 @@ async def async_setup_entry(hass: HomeAssistant, entry: SprinklerConfigEntry) ->
     await data.async_load()
     runner = SprinklerRunner(hass, data)
     ctl = Controller(data, runner)
-    data.on_structure_change = lambda: hass.config_entries.async_schedule_reload(entry.entry_id)
+    # A zone or schedule was added or removed: reload so its entities appear or go.
+    # Wait a moment so follow-up saves (e.g. a new zone's name) land first, and
+    # fold several changes into one reload.
+    pending: list = []
+
+    @callback
+    def _reload(_now) -> None:
+        pending.clear()
+        hass.config_entries.async_schedule_reload(entry.entry_id)
+
+    @callback
+    def _structure_changed() -> None:
+        if not pending:
+            pending.append(async_call_later(hass, 2, _reload))
+
+    data.on_structure_change = _structure_changed
+    entry.async_on_unload(lambda: pending and pending[0]())
     entry.runtime_data = ctl
     hass.data[DOMAIN] = ctl
     # valves picked when the integration was added become zones (once)

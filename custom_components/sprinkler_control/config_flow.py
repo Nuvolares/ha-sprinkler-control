@@ -4,6 +4,9 @@ Settings → Devices & services → Sprinkler Control → Configure:
   Zones      add / edit / remove a zone (valve, name, default and maximum minutes)
   Schedules  add / edit / remove a schedule (days or every N days, start times, minutes per zone)
   Rules      rain forecast, rain sensor, freeze limit, seasonal %, notifications, pause between zones
+  Water now  water one zone or run a schedule now, or stop everything
+  Rain delay pause all watering for some days
+  History    the last runs and skips
 
 Everything is stored by SprinklerData (.storage/sprinkler_control), the same
 place the settings card edits, so both always show the same values.
@@ -18,6 +21,7 @@ import voluptuous as vol
 from homeassistant.config_entries import ConfigEntry, ConfigFlow, ConfigFlowResult, OptionsFlow
 from homeassistant.core import callback
 from homeassistant.helpers import selector
+from homeassistant.util import dt as dt_util
 
 from .const import DEFAULT_ZONE, DOMAIN, NAME
 from .schedule import DAY_NAMES, parse_hhmm
@@ -61,12 +65,16 @@ class SprinklerOptionsFlow(OptionsFlow):
     def _data(self):
         return self.config_entry.runtime_data.data
 
+    @property
+    def _runner(self):
+        return self.config_entry.runtime_data.runner
+
     def _done(self) -> ConfigFlowResult:
         return self.async_create_entry(data={})
 
     # ---------------- top menu ----------------
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
-        return self.async_show_menu(step_id="init", menu_options=["zones", "schedules", "rules"])
+        return self.async_show_menu(step_id="init", menu_options=["water_now", "zones", "schedules", "rules", "rain_delay", "history"])
 
     # ---------------- zones ----------------
     async def async_step_zones(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
@@ -223,6 +231,68 @@ class SprinklerOptionsFlow(OptionsFlow):
             vol.Required("schedules"): selector.SelectSelector(selector.SelectSelectorConfig(
                 options=self._program_choices(), multiple=True)),
         }))
+
+    # ---------------- water now ----------------
+    async def async_step_water_now(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        if user_input is not None:
+            what = user_input["what"]
+            kind, _, ref = what.partition(":")
+            if kind == "zone":
+                await self._runner.run_zone(ref, user_input.get("minutes") or None)
+            elif kind == "program":
+                await self._runner.run_program(ref)
+            else:
+                await self._runner.stop_all()
+            return self._done()
+        options = [selector.SelectOptionDict(value=f"zone:{z['id']}", label=f"Water {z['name']}")
+                   for z in self._data.zones.values()]
+        options += [selector.SelectOptionDict(value=f"program:{p['id']}", label=f"Run schedule {p['name']}")
+                    for p in self._data.programs.values()]
+        options.append(selector.SelectOptionDict(value="stop", label="Stop everything"))
+        cur = self._runner.current
+        status = "Nothing is watering."
+        if cur:
+            status = f"Watering now: {self._data.zones.get(cur['zone'], {}).get('name', 'a zone')}."
+        return self.async_show_form(step_id="water_now", description_placeholders={"status": status},
+                                    data_schema=vol.Schema({
+            vol.Required("what"): selector.SelectSelector(selector.SelectSelectorConfig(
+                options=options, mode=selector.SelectSelectorMode.LIST)),
+            vol.Optional("minutes"): selector.NumberSelector(selector.NumberSelectorConfig(
+                min=1, max=240, step=1, unit_of_measurement="min", mode=selector.NumberSelectorMode.BOX)),
+        }))
+
+    # ---------------- rain delay ----------------
+    async def async_step_rain_delay(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        if user_input is not None:
+            await self._runner.rain_delay(float(user_input.get("days") or 0) * 24)
+            return self._done()
+        until = dt_util.parse_datetime(self._data.settings.get("rain_delay_until") or "")
+        if until and until > dt_util.now():
+            u = dt_util.as_local(until)
+            status = f"Watering is paused until {u:%a %b} {u.day}, {u.hour % 12 or 12}:{u:%M %p}."
+        else:
+            status = "No rain delay is set."
+        return self.async_show_form(step_id="rain_delay", description_placeholders={"status": status},
+                                    data_schema=vol.Schema({
+            vol.Required("days", default=0): selector.NumberSelector(selector.NumberSelectorConfig(
+                min=0, max=14, step=1, unit_of_measurement="days", mode=selector.NumberSelectorMode.SLIDER)),
+        }))
+
+    # ---------------- history ----------------
+    async def async_step_history(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        if user_input is not None:
+            return self._done()
+        zones = {z["id"]: z["name"] for z in self._data.zones.values()}
+        progs = {p["id"]: p["name"] for p in self._data.programs.values()}
+        lines = []
+        for h in self._data.history[:20]:
+            t = dt_util.parse_datetime(h.get("time") or "")
+            when = f"{t:%b} {t.day}, {t.hour % 12 or 12}:{t:%M %p}" if t else "?"
+            what = " · ".join(x for x in (progs.get(h.get("program") or ""), zones.get(h.get("zone") or "")) if x)
+            note = f" ({h['note']})" if h.get("note") else ""
+            lines.append(f"- **{when}** – {str(h.get('result', '')).replace('_', ' ')} {what}{note}")
+        return self.async_show_form(step_id="history", data_schema=vol.Schema({}),
+                                    description_placeholders={"history": "\n".join(lines) or "Nothing has run yet."})
 
     # ---------------- rules ----------------
     async def async_step_rules(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:

@@ -83,9 +83,12 @@
       "init": {
         "title": "Sprinkler Control",
         "menu_options": {
+          "water_now": "Water now",
           "zones": "Zones",
           "schedules": "Schedules",
-          "rules": "Rain & rules"
+          "rules": "Rain & rules",
+          "rain_delay": "Rain delay",
+          "history": "History"
         }
       },
       "zones": {
@@ -177,6 +180,28 @@
           "seasonal": "Scales every scheduled duration, e.g. 60% in spring, 120% in a heat wave.",
           "notify": "Scheduled starts, skips and safety closes."
         }
+      },
+      "water_now": {
+        "title": "Water now",
+        "description": "{status}\nPick a zone to water now, a schedule to run now, or stop everything. Zones always water one at a time; anything else is queued.",
+        "data": {
+          "what": "What",
+          "minutes": "Minutes (zones only)"
+        },
+        "data_description": {
+          "minutes": "Leave empty to use the zone's Tap run minutes."
+        }
+      },
+      "rain_delay": {
+        "title": "Rain delay",
+        "description": "{status}\nPause all scheduled watering for this many days from now. Set 0 to clear the rain delay.",
+        "data": {
+          "days": "Pause for"
+        }
+      },
+      "history": {
+        "title": "History",
+        "description": "The last runs and skips, newest first:\n\n{history}"
       }
     },
     "error": {

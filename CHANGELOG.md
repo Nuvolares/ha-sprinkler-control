@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.0
+
+- Everything the card can do is now in the integration too. Configure has new steps: Water now, Rain delay, History.
+- New device entities: a Water <zone> button per zone, a Run <schedule> now button per schedule, Stop all, a Seasonal adjustment number and a Rain delay (days) number.
+- Adding or removing a zone reloads the integration, as schedules already did, so its entities appear or go. The reload waits 2 s, and several changes are combined into one.
+
 ## 0.2.3
 
 - Schedules: tick which sprinklers a schedule waters (card and Configure). Ticked ones show their minutes; the collapsed schedule lists its sprinklers.
