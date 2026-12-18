@@ -138,16 +138,18 @@
       },
       "schedule_edit": {
         "title": "Schedule",
-        "description": "Zones run one after another, in the order listed. Set a zone to 0 minutes to leave it out.",
+        "description": "Tick the sprinklers this schedule waters. They run one after another, in the order listed. The minutes below only count for ticked sprinklers.",
         "data": {
           "name": "Name",
           "enabled": "Water automatically",
           "repeat": "Repeat",
           "days": "Days",
-          "starts": "Start times"
+          "starts": "Start times",
+          "sprinklers": "Sprinklers in this schedule"
         },
         "data_description": {
           "starts": "One or more times, separated by commas, e.g. 06:00, 19:30",
+          "sprinklers": "Only ticked sprinklers water when this schedule runs.",
           "days": "Only used with \"On the days below\"."
         }
       },

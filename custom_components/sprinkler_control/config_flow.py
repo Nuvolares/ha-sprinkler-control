@@ -176,8 +176,9 @@ class SprinklerOptionsFlow(OptionsFlow):
             days = [int(d) for d in user_input.get("days", [])]
             if not interval and not days:
                 errors["days"] = "no_days"
-            new_steps = [{"zone": z["id"], "minutes": user_input.get(keys[z["id"]]) or 0}
-                         for z in zones if (user_input.get(keys[z["id"]]) or 0) > 0]
+            picked = set(user_input.get("sprinklers") or [])
+            new_steps = [{"zone": z["id"], "minutes": max(1, int(user_input.get(keys[z["id"]]) or z.get("minutes") or 10))}
+                         for z in zones if z["id"] in picked]
             if not new_steps:
                 errors["base"] = "no_zones"
             if not errors:
@@ -202,10 +203,14 @@ class SprinklerOptionsFlow(OptionsFlow):
                                                        for i, n in enumerate(DAY_NAMES)],
                                               multiple=True, mode=selector.SelectSelectorMode.LIST)),
             vol.Required("starts", default=", ".join(prog.get("starts") or ["06:00"])): selector.TextSelector(),
+            vol.Optional("sprinklers", default=[z["id"] for z in zones if steps.get(z["id"], 0) > 0]): selector.SelectSelector(
+                selector.SelectSelectorConfig(options=[selector.SelectOptionDict(value=z["id"], label=z["name"]) for z in zones],
+                                              multiple=True, mode=selector.SelectSelectorMode.LIST)),
         }
         for z in zones:
-            schema[vol.Optional(keys[z["id"]], default=float(steps.get(z["id"], 0)))] = selector.NumberSelector(
-                selector.NumberSelectorConfig(min=0, max=float(z.get("max_minutes") or 240), step=1,
+            default = steps.get(z["id"]) or z.get("minutes") or 10
+            schema[vol.Optional(keys[z["id"]], default=float(default))] = selector.NumberSelector(
+                selector.NumberSelectorConfig(min=1, max=float(z.get("max_minutes") or 240), step=1,
                                               unit_of_measurement="min", mode=selector.NumberSelectorMode.BOX))
         return self.async_show_form(step_id="schedule_edit", data_schema=vol.Schema(schema), errors=errors)
 

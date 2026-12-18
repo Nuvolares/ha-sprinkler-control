@@ -14,7 +14,7 @@
  * The same settings are under Settings → Devices & services → Sprinkler Control → Configure.
  */
 
-const VERSION = "0.2.2";
+const VERSION = "0.2.3";
 const DOMAIN = "sprinkler_control";
 const DAYS = ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"];
 const Base = typeof HTMLElement !== "undefined" ? HTMLElement : class {};
@@ -352,6 +352,14 @@ button:disabled { cursor: default; }
 .colh { display: grid; grid-template-columns: minmax(0, 1fr) auto auto auto; gap: 6px; font-size: .68rem; color: var(--sc-muted); text-transform: uppercase; letter-spacing: .04em; padding: 2px 0; }
 .colh span { text-align: center; }
 .row.adm, .colh.adm { grid-template-columns: minmax(0, 1fr) auto auto auto auto; }
+/* zone list: header and rows share one grid so the column titles sit right above their controls */
+.zgrid { display: grid; grid-template-columns: minmax(0, 1fr) auto auto auto; column-gap: 6px; }
+.zgrid.adm { grid-template-columns: minmax(0, 1fr) auto auto auto auto; }
+.zgrid > .row, .zgrid > .colh { grid-column: 1 / -1; display: grid; grid-template-columns: subgrid; column-gap: 6px; }
+.colh .q { display: inline-flex; align-items: center; justify-content: center; gap: 3px; cursor: help; }
+.colh .q ha-icon { --mdc-icon-size: 13px; opacity: .8; }
+.explain { display: grid; gap: 4px; margin: 2px 0 8px; padding: 8px 10px; border-radius: 12px; background: var(--sc-soft); font-size: .78rem; color: var(--sc-muted); line-height: 1.35; }
+.explain b { color: var(--primary-text-color); font-weight: 600; }
 .addz select { flex: 1; max-width: none; }
 .rn { min-width: 0; display: flex; flex-direction: column; gap: 1px; }
 .nm { font-size: .9rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: flex; align-items: center; gap: 4px; }
@@ -378,6 +386,12 @@ button:disabled { cursor: default; }
 .prog:first-of-type { border-top: 0; }
 .ph { display: flex; align-items: center; gap: 8px; }
 .ph .rn { flex: 1; }
+.pzck { display: flex; align-items: center; gap: 8px; min-width: 0; text-align: left; padding: 2px 0; }
+.pzck .box { --mdc-icon-size: 22px; color: var(--sc-water); flex: none; }
+.pz.out .pzck .box { color: var(--sc-muted); }
+.pz.out .nm { color: var(--sc-muted); }
+.pz .cur { padding-right: 6px; }
+.lbl .sub { text-transform: none; letter-spacing: 0; font-weight: 400; color: var(--sc-muted); }
 .ck { width: 32px; height: 32px; display: flex; align-items: center; justify-content: center; color: var(--sc-muted); border-radius: 50%; flex: none; }
 .ck.on { color: var(--sc-water); }
 .ck ha-icon { --mdc-icon-size: 22px; }
@@ -427,9 +441,10 @@ input[type=range] { width: 100%; accent-color: var(--sc-water); }
 @container (max-width: 380px) {
   .sb { width: 24px; }
   .sv { min-width: 38px; }
-  .colh span:nth-child(3), .row .st.max { display: none; }
-  .colh, .row { grid-template-columns: minmax(0, 1fr) auto auto; }
-  .colh.adm, .row.adm { grid-template-columns: minmax(0, 1fr) auto auto auto; }
+  .colh > :nth-child(3), .row .mxc { display: none; }
+  .colh, .row, .zgrid { grid-template-columns: minmax(0, 1fr) auto auto; }
+  .colh.adm, .row.adm, .zgrid.adm { grid-template-columns: minmax(0, 1fr) auto auto auto; }
+  .explain .mx { display: none; }
 }
 `;
 
@@ -535,16 +550,23 @@ class SettingsPanel {
       return `<div class="${cls}">
         <div class="rn"><div class="nm"><ha-icon icon="${esc(z.icon || "mdi:sprinkler-variant")}"></ha-icon>${esc(z.name)}</div>
           <div class="cur ${s.kind === "running" ? "on" : ""}" data-live="${z.id}">${esc(s.text)}</div></div>
-        ${stepper(`zmin:${z.id}`, z.minutes, "min", admin, "")}
-        ${stepper(`zmax:${z.id}`, z.max_minutes, "min", admin, "max")}
+        <div title="Tap run: how long ${esc(z.name)} waters when you tap its button">${stepper(`zmin:${z.id}`, z.minutes, "min", admin, "")}</div>
+        <div class="mxc" title="Max run: ${esc(z.name)} is always closed after this long">${stepper(`zmax:${z.id}`, z.max_minutes, "min", admin, "max")}</div>
         <button class="ib ${busy ? "stop" : "run"}" data-zrun="${z.id}" ${s.kind === "unavailable" ? "disabled" : ""} title="${busy ? "Stop" : "Water now"}">
           <ha-icon icon="${busy ? "mdi:stop" : "mdi:play"}"></ha-icon></button>
         ${admin ? `<button class="ib x" data-zdel="${z.id}" title="Remove zone"><ha-icon icon="mdi:delete-outline"></ha-icon></button>` : ""}</div>`;
     });
-    return `<div class="colh ${admin ? "adm" : ""}"><span></span><span>Tap waters</span><span>Max</span><span></span>${admin ? "<span></span>" : ""}</div>${rows.join("")}
+    const q = (label, tip) => `<span class="q" title="${tip}">${label}<ha-icon icon="mdi:information-outline"></ha-icon></span>`;
+    return `<div class="explain">
+        <span><b>Tap run</b> – how long a zone waters when you tap its button on the dashboard (or ▶ here). Schedules set their own minutes.</span>
+        <span class="mx"><b>Max run</b> – a safety limit. The valve is always closed after this long, even when it was opened somewhere else (another app or the valve itself).</span>
+      </div>
+      <div class="zgrid ${admin ? "adm" : ""}">
+        <div class="colh"><span></span>${q("Tap run", "How long a tap on the zone's button waters")}${q("Max run", "Safety limit: the valve is always closed after this long")}<span></span>${admin ? "<span></span>" : ""}</div>
+        ${rows.join("")}
+      </div>
       ${add}
-      <div class="hint">"Max" is a safety limit: a zone is closed after this time, also when it was opened somewhere else. Zones always water one at a time.
-        Removing a zone also takes it out of every schedule. Names and icons: Settings → Devices &amp; services → Sprinkler Control → Configure.</div>`;
+      <div class="hint">Zones always water one at a time. Removing a zone also takes it out of every schedule. Names and icons: Settings → Devices &amp; services → Sprinkler Control → Configure.</div>`;
   }
 
   t_schedules(d, admin) {
@@ -564,12 +586,14 @@ class SettingsPanel {
     const next = d.state?.next?.[p.id];
     const desc = d.state?.describe?.[p.id] || "";
     const total = (p.zones || []).reduce((a, s) => a + Number(s.minutes || 0), 0);
+    const names = (p.zones || []).map((s) => (d.zones || []).find((z) => z.id === s.zone)?.name).filter(Boolean);
+    const who = names.length ? names.join(", ") : "no zones";
     const dis = admin ? "" : "disabled";
     const head = `<div class="ph">
         <button class="ck ${p.enabled ? "on" : ""}" data-pen="${p.id}" ${dis} title="${p.enabled ? "Waters automatically" : "Paused"}">
           <ha-icon icon="${p.enabled ? "mdi:checkbox-marked-circle" : "mdi:checkbox-blank-circle-outline"}"></ha-icon></button>
         <div class="rn"><div class="nm">${esc(p.name)}</div>
-          <div class="cur">${esc(desc)} · ${total} min${p.enabled && next ? ` · next ${esc(fmtNext(next))}` : p.enabled ? "" : " · paused"}</div></div>
+          <div class="cur">${esc(desc)} · ${esc(who)} · ${total} min${p.enabled && next ? ` · next ${esc(fmtNext(next))}` : p.enabled ? "" : " · paused"}</div></div>
         <button class="ib run" data-prun="${p.id}" title="Run now"><ha-icon icon="mdi:play"></ha-icon></button>
         <button class="ib x" data-pexp="${p.id}" title="${open ? "Close" : "Edit"}"><ha-icon icon="mdi:${open ? "chevron-up" : "pencil"}"></ha-icon></button></div>`;
     if (!open) return `<div class="prog">${head}</div>`;
@@ -586,9 +610,15 @@ class SettingsPanel {
         ${(p.starts || []).map((t, i) => `<span class="tm"><ha-icon icon="mdi:clock-outline"></ha-icon><input type="time" data-pstart="${p.id}:${i}" value="${t}" ${dis}>
           ${admin && (p.starts || []).length > 1 ? `<button class="del" data-pdelstart="${p.id}:${i}" title="Remove"><ha-icon icon="mdi:close"></ha-icon></button>` : ""}</span>`).join("")}
         ${admin && (p.starts || []).length < 6 ? `<button class="pill" data-paddstart="${p.id}"><ha-icon icon="mdi:plus"></ha-icon>Time</button>` : ""}</div>
-      <div class="lbl">Zones (0 = not in this schedule; they run in this order)</div>
-      ${(d.zones || []).map((z) => `<div class="row two"><div class="nm"><ha-icon icon="${esc(z.icon || "mdi:sprinkler-variant")}"></ha-icon>${esc(z.name)}</div>
-          ${stepper(`pz:${p.id}:${z.id}`, steps[z.id] ?? 0, "min", admin, (steps[z.id] ?? 0) > 0 ? "" : "off")}</div>`).join("")}
+      <div class="lbl">Sprinklers in this schedule <span class="sub">– tick the ones to water; they run one after another, in this order</span></div>
+      ${(d.zones || []).map((z) => {
+        const on = (steps[z.id] ?? 0) > 0;
+        return `<div class="row two pz ${on ? "" : "out"}">
+          <button class="pzck" data-pzon="${p.id}:${z.id}" ${dis} role="checkbox" aria-checked="${on}">
+            <ha-icon class="box" icon="${on ? "mdi:checkbox-marked" : "mdi:checkbox-blank-outline"}"></ha-icon>
+            <span class="nm"><ha-icon icon="${esc(z.icon || "mdi:sprinkler-variant")}"></ha-icon>${esc(z.name)}</span></button>
+          ${on ? stepper(`pz:${p.id}:${z.id}`, steps[z.id], "min", admin, "") : `<span class="cur">Not included</span>`}</div>`;
+      }).join("")}
       ${admin ? `<div class="ft"><button class="pill" data-pdel="${p.id}"><ha-icon icon="mdi:delete-outline"></ha-icon>Delete</button></div>` : ""}
     </div>`;
   }
@@ -678,13 +708,24 @@ class SettingsPanel {
         const order = (d.zones || []).map((z) => z.id);
         const steps = (p.zones || []).filter((s) => s.zone !== parts[2]);
         const z = zone(parts[2]);
-        const mins = Math.min(Math.max(0, v), z?.max_minutes || 240);
+        const mins = Math.min(Math.max(1, v), z?.max_minutes || 240);
         if (mins > 0) steps.push({ zone: parts[2], minutes: mins });
         steps.sort((a, b) => order.indexOf(a.zone) - order.indexOf(b.zone));
         this.save("program", { id: p.id, zones: steps });
       } else if (parts[0] === "rainprob") this.save("settings", { rain_probability: Math.min(100, Math.max(0, v)) });
       else if (parts[0] === "freeze") this.save("settings", { freeze_temp: v });
       else if (parts[0] === "gap") this.save("settings", { gap_seconds: Math.max(0, v) });
+    }));
+    $$("[data-pzon]").forEach((b) => (b.onclick = () => {
+      const [pid, zid] = b.dataset.pzon.split(":");
+      const p = prog(pid);
+      const z = zone(zid);
+      const order = (d.zones || []).map((x) => x.id);
+      const has = (p.zones || []).some((s) => s.zone === zid);
+      const steps = (p.zones || []).filter((s) => s.zone !== zid);
+      if (!has) steps.push({ zone: zid, minutes: Math.min(z?.minutes || 10, z?.max_minutes || 240) });
+      steps.sort((a, c) => order.indexOf(a.zone) - order.indexOf(c.zone));
+      this.save("program", { id: p.id, zones: steps });
     }));
     $$("[data-addzone]").forEach((b) => (b.onclick = () => {
       const sel = this.root.querySelector("[data-newzone]");

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.3
+
+- Schedules: tick which sprinklers a schedule waters (card and Configure). Ticked ones show their minutes; the collapsed schedule lists its sprinklers.
+- Zones tab: the column titles (Tap run, Max run) now line up with their controls, with a short explanation of each.
+
 ## 0.2.2
 
 - Settings card: the tile is now a centred button (big icon, name below), the same as the Climate Settings card's tile. The status shows when you hover over it.
