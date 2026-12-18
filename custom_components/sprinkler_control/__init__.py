@@ -1,0 +1,105 @@
+"""Sprinkler Control: schedules, rules and a safe runner for valve-based sprinkler zones.
+
+Zones are any valve.* (or switch.*) entities. Settings live in
+.storage/sprinkler_control and are edited from the card that this
+integration serves itself (custom:sprinkler-control-card): tap a zone to
+water, long-press it for its settings, schedules and rules.
+
+Entities: sensor.sprinkler_control_status, one switch and one "next run"
+sensor per schedule. Services: run_zone, run_program, stop, rain_delay.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from pathlib import Path
+
+import voluptuous as vol
+
+from homeassistant.components.frontend import add_extra_js_url
+from homeassistant.components.http import StaticPathConfig
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.core import HomeAssistant, ServiceCall
+from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers.start import async_at_started
+from homeassistant.helpers.typing import ConfigType
+
+from .const import DOMAIN, FRONTEND_FILE, FRONTEND_URL, PLATFORMS, VERSION
+from .runner import SprinklerRunner
+from .store import SprinklerData, SprinklerError
+from .websocket import async_register_websocket
+
+CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
+
+
+@dataclass
+class Controller:
+    data: SprinklerData
+    runner: SprinklerRunner
+
+
+type SprinklerConfigEntry = ConfigEntry[Controller]
+
+
+def _ctl(hass: HomeAssistant) -> Controller:
+    ctl = hass.data.get(DOMAIN)
+    if ctl is None:
+        raise SprinklerError("Sprinkler Control is not set up")
+    return ctl
+
+
+async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
+    """Serve the card, register the websocket API and the services (once per HA start)."""
+    path = Path(__file__).parent / "frontend" / FRONTEND_FILE
+    await hass.http.async_register_static_paths([StaticPathConfig(FRONTEND_URL, str(path), False)])
+    add_extra_js_url(hass, f"{FRONTEND_URL}?v={VERSION}")
+    async_register_websocket(hass)
+
+    async def run_zone(call: ServiceCall) -> None:
+        await _ctl(hass).runner.run_zone(call.data["zone"], call.data.get("minutes"))
+
+    async def run_program(call: ServiceCall) -> None:
+        await _ctl(hass).runner.run_program(call.data["program"], scheduled=call.data.get("apply_rules", False))
+
+    async def stop(call: ServiceCall) -> None:
+        if call.data.get("zone"):
+            await _ctl(hass).runner.stop_zone(call.data["zone"])
+        else:
+            await _ctl(hass).runner.stop_all()
+
+    async def rain_delay(call: ServiceCall) -> None:
+        await _ctl(hass).runner.rain_delay(call.data["hours"])
+
+    hass.services.async_register(DOMAIN, "run_zone", run_zone, vol.Schema({
+        vol.Required("zone"): cv.string, vol.Optional("minutes"): vol.All(vol.Coerce(float), vol.Range(min=0.5, max=240))}))
+    hass.services.async_register(DOMAIN, "run_program", run_program, vol.Schema({
+        vol.Required("program"): cv.string, vol.Optional("apply_rules", default=False): cv.boolean}))
+    hass.services.async_register(DOMAIN, "stop", stop, vol.Schema({vol.Optional("zone"): cv.string}))
+    hass.services.async_register(DOMAIN, "rain_delay", rain_delay, vol.Schema({
+        vol.Required("hours"): vol.All(vol.Coerce(float), vol.Range(min=0, max=720))}))
+    return True
+
+
+async def async_setup_entry(hass: HomeAssistant, entry: SprinklerConfigEntry) -> bool:
+    data = SprinklerData(hass)
+    await data.async_load()
+    runner = SprinklerRunner(hass, data)
+    ctl = Controller(data, runner)
+    data.on_structure_change = lambda: hass.config_entries.async_schedule_reload(entry.entry_id)
+    entry.runtime_data = ctl
+    hass.data[DOMAIN] = ctl
+    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+
+    async def _start(_hass: HomeAssistant) -> None:
+        await runner.async_start()
+
+    entry.async_on_unload(async_at_started(hass, _start))
+    entry.async_on_unload(runner.async_stop)
+    return True
+
+
+async def async_unload_entry(hass: HomeAssistant, entry: SprinklerConfigEntry) -> bool:
+    unloaded = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    if unloaded:
+        hass.data.pop(DOMAIN, None)
+    return unloaded

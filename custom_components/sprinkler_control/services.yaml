@@ -1,0 +1,42 @@
+run_zone:
+  fields:
+    zone:
+      required: true
+      example: valve.sprinkler_zone_1
+      selector:
+        text:
+    minutes:
+      example: 10
+      selector:
+        number:
+          min: 0.5
+          max: 240
+          step: 0.5
+          unit_of_measurement: min
+run_program:
+  fields:
+    program:
+      required: true
+      example: Lawn
+      selector:
+        text:
+    apply_rules:
+      default: false
+      selector:
+        boolean:
+stop:
+  fields:
+    zone:
+      example: valve.sprinkler_zone_1
+      selector:
+        text:
+rain_delay:
+  fields:
+    hours:
+      required: true
+      example: 48
+      selector:
+        number:
+          min: 0
+          max: 720
+          unit_of_measurement: h

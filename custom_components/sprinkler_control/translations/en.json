@@ -1,0 +1,46 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Sprinkler Control",
+        "description": "Schedules and safe run times for your sprinkler valves. Afterwards add the card `custom:sprinkler-control-card` with a valve entity to a dashboard. Tap the card to water, long-press it for its settings, schedules and rain rules."
+      }
+    },
+    "abort": {
+      "already_configured": "Sprinkler Control is already set up.",
+      "single_instance_allowed": "Sprinkler Control is already set up."
+    }
+  },
+  "services": {
+    "run_zone": {
+      "name": "Run zone",
+      "description": "Waters one zone now (after whatever is already running).",
+      "fields": {
+        "zone": {"name": "Zone", "description": "The zone's valve entity (or its zone id)."},
+        "minutes": {"name": "Minutes", "description": "How long. Default: the zone's own minutes. Never longer than its maximum."}
+      }
+    },
+    "run_program": {
+      "name": "Run schedule",
+      "description": "Runs a schedule's zones now, one after another.",
+      "fields": {
+        "program": {"name": "Schedule", "description": "The schedule's name or id."},
+        "apply_rules": {"name": "Apply rain rules", "description": "Skip like a scheduled run would (rain delay, rain, freeze)."}
+      }
+    },
+    "stop": {
+      "name": "Stop",
+      "description": "Stops one zone, or everything when no zone is given.",
+      "fields": {
+        "zone": {"name": "Zone", "description": "The zone's valve entity (or its zone id). Empty: stop all."}
+      }
+    },
+    "rain_delay": {
+      "name": "Rain delay",
+      "description": "No scheduled watering for this many hours (0 clears the delay).",
+      "fields": {
+        "hours": {"name": "Hours", "description": "How long to pause the schedules."}
+      }
+    }
+  }
+}
