@@ -1,10 +1,13 @@
 /*
  * Sprinkler Control cards (served by the sprinkler_control integration)
  *
- * Zone button — tap to water, tap again to stop:
+ * Zone button — looks like a tile card; tap to water, tap again to stop, hold for more info:
  *   type: custom:sprinkler-control-card
  *   entity: valve.sprinkler_zone_1     # the zone's valve (or switch)
  *   name: Front Lawn                   # optional, else the zone name
+ *   icon: mdi:sprinkler                # optional
+ *   vertical: true                     # default true (icon above the name, like a vertical tile)
+ *   hide_state: false                  # true = no status line ("Watering · 7 min left")
  *
  * Settings for every zone, schedule and rain rule (like the climate settings card):
  *   type: custom:sprinkler-control-settings-card
@@ -14,7 +17,7 @@
  * The same settings are under Settings → Devices & services → Sprinkler Control → Configure.
  */
 
-const VERSION = "0.3.2";
+const VERSION = "0.3.3";
 const DOMAIN = "sprinkler_control";
 const DAYS = ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"];
 const Base = typeof HTMLElement !== "undefined" ? HTMLElement : class {};
@@ -143,8 +146,7 @@ function esc(s) {
 const ZONE_CSS = `
 :host { display: block; height: 100%; }
 ha-card {
-  height: 100%; box-sizing: border-box; cursor: pointer; user-select: none; -webkit-user-select: none;
-  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; padding: 12px 8px;
+  height: 100%; box-sizing: border-box; cursor: pointer; user-select: none; -webkit-user-select: none; overflow: hidden;
   background: rgba(38, 40, 52, 0.55); backdrop-filter: blur(20px) saturate(1.6); -webkit-backdrop-filter: blur(20px) saturate(1.6);
   border: 0.5px solid rgba(255,255,255,0.14); border-radius: 18px; --ha-card-border-width: 0px;
   box-shadow: 0 8px 32px rgba(0,0,0,0.4), 0 1px 0 rgba(255,255,255,0.06) inset;
@@ -152,26 +154,27 @@ ha-card {
 }
 ha-card:hover { border-color: rgba(106,116,211,0.45); box-shadow: 0 12px 40px rgba(0,0,0,0.5); }
 ha-card:active { transform: scale(0.972); box-shadow: 0 3px 14px rgba(0,0,0,0.35); }
-.ring { position: relative; width: 44px; height: 44px; }
-.ring svg { position: absolute; inset: 0; transform: rotate(-90deg); }
-.ring circle { fill: none; stroke-width: 3; }
-.ring .track { stroke: transparent; }
-.ring .bar { stroke: #4fa3f7; stroke-linecap: round; transition: stroke-dashoffset 1s linear; }
-.icon { position: absolute; inset: 4px; border-radius: 50%; display: grid; place-items: center;
-  background: color-mix(in srgb, var(--state-icon-color, #8a8fa3) 18%, transparent); color: var(--secondary-text-color); }
-.icon ha-icon { --mdc-icon-size: 22px; }
-.running .icon { background: rgba(79,163,247,0.22); color: #4fa3f7; }
-.running .ring .track { stroke: rgba(79,163,247,0.18); }
+/* same metrics as Home Assistant's tile card */
+.content { height: 100%; box-sizing: border-box; padding: 10px; display: flex; align-items: center; gap: 10px; }
+.vertical .content { flex-direction: column; justify-content: center; text-align: center; }
+.icon { --tc: var(--state-inactive-color, #8a8fa3); width: 36px; height: 36px; border-radius: 50%; flex: none; display: flex; align-items: center; justify-content: center;
+  background: color-mix(in srgb, var(--tc) 20%, transparent); color: var(--tc); transition: background .15s, color .15s; }
+.icon ha-icon { --mdc-icon-size: 24px; }
+.running .icon, .queued .icon, .external .icon { --tc: var(--state-valve-open-color, #4fa3f7); }
+.queued .icon { background: color-mix(in srgb, var(--tc) 12%, transparent); }
 .running .icon ha-icon { animation: spray 1.6s ease-in-out infinite; }
-.queued .icon, .external .icon { background: rgba(79,163,247,0.12); color: #4fa3f7; }
-.unavailable { opacity: .55; cursor: default; }
 @keyframes spray { 0%,100% { transform: scale(1); } 50% { transform: scale(1.12); } }
-.name { font-weight: 500; font-size: 14px; color: var(--primary-text-color); text-align: center; line-height: 1.2;
-  max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.sub { font-size: 12px; color: var(--secondary-text-color); text-align: center; max-width: 100%;
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.running .sub { color: #4fa3f7; }
-.warn { font-size: 11px; color: var(--error-color, #db4437); text-align: center; }
+.unavailable { cursor: default; }
+.unavailable .content { opacity: .55; }
+.info { min-width: 0; max-width: 100%; display: flex; flex-direction: column; }
+.name { font-size: 14px; font-weight: 500; line-height: 20px; letter-spacing: .1px; color: var(--primary-text-color);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sub { font-size: 12px; font-weight: 400; line-height: 16px; letter-spacing: .4px; color: var(--primary-text-color); opacity: .75;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.running .sub { color: var(--state-valve-open-color, #4fa3f7); opacity: 1; }
+.vertical .sub { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.sub[hidden] { display: none !important; }
+.warn { font-size: 11px; line-height: 14px; color: var(--error-color, #db4437); }
 `;
 
 class SprinklerControlCard extends Base {
@@ -196,12 +199,16 @@ class SprinklerControlCard extends Base {
     this._render();
   }
 
+  get _vertical() {
+    return this._config?.vertical !== false;
+  }
+
   getCardSize() {
-    return 2;
+    return this._vertical ? 2 : 1;
   }
 
   getGridOptions() {
-    return { columns: 4, rows: 2, min_columns: 3, min_rows: 2 };
+    return this._vertical ? { columns: 4, rows: 2, min_columns: 3, min_rows: 2 } : { columns: 6, rows: 1, min_columns: 4 };
   }
 
   set hass(hass) {
@@ -228,17 +235,27 @@ class SprinklerControlCard extends Base {
   _build() {
     this.shadowRoot.innerHTML = `<style>${ZONE_CSS}</style>
       <ha-card tabindex="0" role="button">
-        <div class="ring"><svg viewBox="0 0 44 44"><circle class="track" cx="22" cy="22" r="20.5"></circle>
-          <circle class="bar" cx="22" cy="22" r="20.5"></circle></svg>
-          <div class="icon"><ha-icon></ha-icon></div></div>
-        <div class="name"></div><div class="sub"></div><div class="warn" hidden></div>
+        <div class="content"><div class="icon"><ha-icon></ha-icon></div>
+          <div class="info"><div class="name"></div><div class="sub"></div><div class="warn" hidden></div></div></div>
       </ha-card>`;
     const card = this.shadowRoot.querySelector("ha-card");
-    card.addEventListener("click", () => this._tap());
+    // tap = water / stop, hold = more info (like the tile it replaces)
+    let held = false;
+    let timer = null;
+    card.addEventListener("pointerdown", () => {
+      held = false;
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        held = true;
+        this.dispatchEvent(new CustomEvent("hass-more-info", { detail: { entityId: this._config.entity }, bubbles: true, composed: true }));
+      }, 500);
+    });
+    for (const ev of ["pointerup", "pointerleave", "pointercancel"]) card.addEventListener(ev, () => clearTimeout(timer));
+    card.addEventListener("click", () => (held ? (held = false) : this._tap()));
+    card.addEventListener("contextmenu", (ev) => ev.preventDefault());
     card.addEventListener("keydown", (ev) => (ev.key === "Enter" || ev.key === " ") && this._tap());
     this._els = {
       card,
-      bar: this.shadowRoot.querySelector(".bar"),
       icon: this.shadowRoot.querySelector("ha-icon"),
       name: this.shadowRoot.querySelector(".name"),
       sub: this.shadowRoot.querySelector(".sub"),
@@ -275,13 +292,11 @@ class SprinklerControlCard extends Base {
     const s = zone
       ? zoneStatus(hub.data, zone.id, state?.state, hub.now())
       : { kind: state?.state === "unavailable" ? "unavailable" : "idle", text: state ? "Off" : "Unknown entity", progress: 0 };
-    e.card.className = s.kind;
+    e.card.className = `${s.kind}${this._vertical ? " vertical" : ""}`;
     e.icon.setAttribute("icon", this._config.icon || zone?.icon || "mdi:sprinkler-variant");
     e.name.textContent = this._config.name || zone?.name || state?.attributes?.friendly_name || this._config.entity;
-    e.sub.textContent = s.text;
-    const circ = 2 * Math.PI * 20.5;
-    e.bar.style.strokeDasharray = `${circ}`;
-    e.bar.style.strokeDashoffset = `${circ * (1 - (s.kind === "running" ? s.progress : 0))}`;
+    e.sub.textContent = s.kind === "idle" ? s.text.replace(/^Next /, "") : s.text; // short enough for a tile
+    e.sub.hidden = !!this._config.hide_state;
     const warn = this._err || (hub.error && !hub.data ? "Sprinkler Control integration is not set up" : "");
     e.warn.hidden = !warn;
     e.warn.textContent = warn;
@@ -306,17 +321,27 @@ ha-card.full { padding: 10px 12px 8px; }
 button { font: inherit; color: inherit; background: none; border: 0; padding: 0; margin: 0; cursor: pointer; -webkit-tap-highlight-color: transparent; }
 button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 1px; }
 button:disabled { cursor: default; }
-/* tile: same size and layout as Home Assistant's tile card */
-.tile { display: flex; align-items: center; gap: 10px; width: 100%; height: 100%; min-height: 56px; padding: 10px; text-align: left; box-sizing: border-box; }
-.ti { --tc: var(--primary-color); width: 36px; height: 36px; border-radius: 50%; display: flex; align-items: center; justify-content: center; flex: none;
-  background: color-mix(in srgb, var(--tc) 20%, transparent); color: var(--tc); transition: background .15s; }
-.ti ha-icon { --mdc-icon-size: 24px; }
-.tx { flex: 1; min-width: 0; display: flex; flex-direction: column; }
-.tn { font-size: 14px; font-weight: 500; line-height: 20px; letter-spacing: .1px; color: var(--primary-text-color); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.tsub { font-size: 12px; font-weight: 400; line-height: 16px; letter-spacing: .4px; color: var(--primary-text-color); opacity: .75; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* button (same as the Climate Settings card's tile) */
+.btn { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; width: 100%; height: 100%; min-height: 112px;
+  padding: 12px; box-sizing: border-box; text-align: center; transition: background .15s; }
+.btn:hover { background: var(--sc-soft); }
+.btn:active { background: color-mix(in srgb, var(--primary-color) 12%, transparent); }
+.btn ha-icon { --mdc-icon-size: 40px; color: var(--primary-color); }
+.btn.on ha-icon { animation: spray 1.6s ease-in-out infinite; }
+.btn .tn { font-size: .95rem; font-weight: 500; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* tile */
+.tile { display: flex; align-items: center; gap: 10px; width: 100%; height: 100%; min-height: 56px; padding: 10px 12px; text-align: left; box-sizing: border-box; }
+.tile:hover { background: var(--sc-soft); }
+.ti { width: 36px; height: 36px; border-radius: 50%; display: flex; align-items: center; justify-content: center; flex: none;
+  background: color-mix(in srgb, var(--sc-water) 18%, transparent); color: var(--sc-water); }
+.ti ha-icon { --mdc-icon-size: 22px; }
 .ti.on ha-icon { animation: spray 1.6s ease-in-out infinite; }
 @keyframes spray { 0%,100% { transform: scale(1); } 50% { transform: scale(1.12); } }
-.tsub.on { color: var(--sc-water); opacity: 1; font-weight: 500; }
+.tx { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.tn { font-weight: 600; font-size: .92rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tsub { font-size: .78rem; color: var(--sc-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tsub.on { color: var(--sc-water); font-weight: 600; }
+.tile > .chev { --mdc-icon-size: 20px; color: var(--sc-muted); flex: none; }
 /* panel */
 .hd { display: flex; align-items: center; gap: 6px; min-height: 32px; }
 .hd > ha-icon { --mdc-icon-size: 20px; color: var(--sc-water); flex: none; }
@@ -853,9 +878,8 @@ class SprinklerControlSettingsCard extends Base {
       this._panel = new SettingsPanel(this.shadowRoot, this, { title: this._config.title });
       this._panel.render();
     } else {
-      this.shadowRoot.innerHTML = `<style>${SET_CSS}</style><ha-card><button class="tile" data-open aria-haspopup="dialog">
-        <span class="ti"><ha-icon icon="mdi:sprinkler-variant"></ha-icon></span>
-        <span class="tx"><span class="tn"></span><span class="tsub"></span></span></button></ha-card>`;
+      this.shadowRoot.innerHTML = `<style>${SET_CSS}</style><ha-card><button class="btn" data-open aria-haspopup="dialog">
+        <ha-icon icon="mdi:sprinkler-variant"></ha-icon><span class="tn"></span></button></ha-card>`;
       this.shadowRoot.querySelector("[data-open]").onclick = () => this._openPopup();
       this._renderTile();
     }
@@ -866,11 +890,11 @@ class SprinklerControlSettingsCard extends Base {
     const tn = this.shadowRoot.querySelector(".tn");
     if (!tn) return;
     tn.textContent = this._config.title;
+    const btn = this.shadowRoot.querySelector(".btn");
+    // Status goes in the hover text only, so the button looks like the Climate Settings one.
     const s = hub.data ? systemStatus(hub.data, hub.now()) : { text: hub.error ? "Integration not set up" : "Loading…", on: false };
-    const sub = this.shadowRoot.querySelector(".tsub");
-    sub.textContent = s.text;
-    sub.classList.toggle("on", s.on);
-    this.shadowRoot.querySelector(".ti").classList.toggle("on", s.on);
+    btn.title = `${this._config.title}: ${s.text}`;
+    btn.classList.toggle("on", s.on);
   }
 
   _openPopup() {
@@ -929,11 +953,13 @@ class FormEditor extends Base {
 }
 
 class SprinklerControlCardEditor extends FormEditor {
-  static labels = { entity: "Valve", name: "Name (optional)", icon: "Icon (optional)" };
+  static labels = { entity: "Valve", name: "Name (optional)", icon: "Icon (optional)", vertical: "Vertical (icon above the name)", hide_state: "Hide the status line" };
   static schema = [
     { name: "entity", required: true, selector: { entity: { domain: ["valve", "switch"] } } },
     { name: "name", selector: { text: {} } },
     { name: "icon", selector: { icon: {} } },
+    { name: "vertical", default: true, selector: { boolean: {} } },
+    { name: "hide_state", selector: { boolean: {} } },
   ];
 }
 

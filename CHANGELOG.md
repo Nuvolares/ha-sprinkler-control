@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.3
+
+- Settings card: back to the big centred button (as in 0.2.2–0.3.1). The 0.3.2 one-row tile is undone.
+- Zone card: now looks and sizes exactly like a Home Assistant tile, vertical by default (icon above the name). Its status line ("Watering · 7 min left", "Tomorrow 6:00 AM") can wrap onto 2 lines and can be hidden with hide_state. Tap waters or stops; hold opens more info. New options: vertical, hide_state.
+
 ## 0.3.2
 
 - The settings card tile now looks and sizes exactly like a Home Assistant tile card (one row, round icon, name and status), the same as the Climate Settings card's tile.
