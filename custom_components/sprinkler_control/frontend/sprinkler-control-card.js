@@ -14,7 +14,7 @@
  * The same settings are under Settings → Devices & services → Sprinkler Control → Configure.
  */
 
-const VERSION = "0.3.1";
+const VERSION = "0.3.2";
 const DOMAIN = "sprinkler_control";
 const DAYS = ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"];
 const Base = typeof HTMLElement !== "undefined" ? HTMLElement : class {};
@@ -306,27 +306,17 @@ ha-card.full { padding: 10px 12px 8px; }
 button { font: inherit; color: inherit; background: none; border: 0; padding: 0; margin: 0; cursor: pointer; -webkit-tap-highlight-color: transparent; }
 button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 1px; }
 button:disabled { cursor: default; }
-/* button (same as the Climate Settings card's tile) */
-.btn { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; width: 100%; height: 100%; min-height: 112px;
-  padding: 12px; box-sizing: border-box; text-align: center; transition: background .15s; }
-.btn:hover { background: var(--sc-soft); }
-.btn:active { background: color-mix(in srgb, var(--primary-color) 12%, transparent); }
-.btn ha-icon { --mdc-icon-size: 40px; color: var(--primary-color); }
-.btn.on ha-icon { animation: spray 1.6s ease-in-out infinite; }
-.btn .tn { font-size: .95rem; font-weight: 500; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-/* tile */
-.tile { display: flex; align-items: center; gap: 10px; width: 100%; height: 100%; min-height: 56px; padding: 10px 12px; text-align: left; box-sizing: border-box; }
-.tile:hover { background: var(--sc-soft); }
-.ti { width: 36px; height: 36px; border-radius: 50%; display: flex; align-items: center; justify-content: center; flex: none;
-  background: color-mix(in srgb, var(--sc-water) 18%, transparent); color: var(--sc-water); }
-.ti ha-icon { --mdc-icon-size: 22px; }
+/* tile: same size and layout as Home Assistant's tile card */
+.tile { display: flex; align-items: center; gap: 10px; width: 100%; height: 100%; min-height: 56px; padding: 10px; text-align: left; box-sizing: border-box; }
+.ti { --tc: var(--primary-color); width: 36px; height: 36px; border-radius: 50%; display: flex; align-items: center; justify-content: center; flex: none;
+  background: color-mix(in srgb, var(--tc) 20%, transparent); color: var(--tc); transition: background .15s; }
+.ti ha-icon { --mdc-icon-size: 24px; }
+.tx { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.tn { font-size: 14px; font-weight: 500; line-height: 20px; letter-spacing: .1px; color: var(--primary-text-color); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tsub { font-size: 12px; font-weight: 400; line-height: 16px; letter-spacing: .4px; color: var(--primary-text-color); opacity: .75; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ti.on ha-icon { animation: spray 1.6s ease-in-out infinite; }
 @keyframes spray { 0%,100% { transform: scale(1); } 50% { transform: scale(1.12); } }
-.tx { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
-.tn { font-weight: 600; font-size: .92rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.tsub { font-size: .78rem; color: var(--sc-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.tsub.on { color: var(--sc-water); font-weight: 600; }
-.tile > .chev { --mdc-icon-size: 20px; color: var(--sc-muted); flex: none; }
+.tsub.on { color: var(--sc-water); opacity: 1; font-weight: 500; }
 /* panel */
 .hd { display: flex; align-items: center; gap: 6px; min-height: 32px; }
 .hd > ha-icon { --mdc-icon-size: 20px; color: var(--sc-water); flex: none; }
@@ -863,8 +853,9 @@ class SprinklerControlSettingsCard extends Base {
       this._panel = new SettingsPanel(this.shadowRoot, this, { title: this._config.title });
       this._panel.render();
     } else {
-      this.shadowRoot.innerHTML = `<style>${SET_CSS}</style><ha-card><button class="btn" data-open aria-haspopup="dialog">
-        <ha-icon icon="mdi:sprinkler-variant"></ha-icon><span class="tn"></span></button></ha-card>`;
+      this.shadowRoot.innerHTML = `<style>${SET_CSS}</style><ha-card><button class="tile" data-open aria-haspopup="dialog">
+        <span class="ti"><ha-icon icon="mdi:sprinkler-variant"></ha-icon></span>
+        <span class="tx"><span class="tn"></span><span class="tsub"></span></span></button></ha-card>`;
       this.shadowRoot.querySelector("[data-open]").onclick = () => this._openPopup();
       this._renderTile();
     }
@@ -875,11 +866,11 @@ class SprinklerControlSettingsCard extends Base {
     const tn = this.shadowRoot.querySelector(".tn");
     if (!tn) return;
     tn.textContent = this._config.title;
-    const btn = this.shadowRoot.querySelector(".btn");
-    // Status goes in the hover text only, so the button looks like the Climate Settings one.
     const s = hub.data ? systemStatus(hub.data, hub.now()) : { text: hub.error ? "Integration not set up" : "Loading…", on: false };
-    btn.title = `${this._config.title}: ${s.text}`;
-    btn.classList.toggle("on", s.on);
+    const sub = this.shadowRoot.querySelector(".tsub");
+    sub.textContent = s.text;
+    sub.classList.toggle("on", s.on);
+    this.shadowRoot.querySelector(".ti").classList.toggle("on", s.on);
   }
 
   _openPopup() {

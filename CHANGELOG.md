@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.2
+
+- The settings card tile now looks and sizes exactly like a Home Assistant tile card (one row, round icon, name and status), the same as the Climate Settings card's tile.
+
 ## 0.3.1
 
 - Entities of deleted zones and schedules are removed, so no unavailable leftovers stay behind.
