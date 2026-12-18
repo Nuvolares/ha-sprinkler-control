@@ -14,7 +14,7 @@
  * The same settings are under Settings → Devices & services → Sprinkler Control → Configure.
  */
 
-const VERSION = "0.2.0";
+const VERSION = "0.2.1";
 const DOMAIN = "sprinkler_control";
 const DAYS = ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"];
 const Base = typeof HTMLElement !== "undefined" ? HTMLElement : class {};
@@ -343,6 +343,8 @@ button:disabled { cursor: default; }
 .row.two { grid-template-columns: minmax(0, 1fr) auto; }
 .colh { display: grid; grid-template-columns: minmax(0, 1fr) auto auto auto; gap: 6px; font-size: .68rem; color: var(--sc-muted); text-transform: uppercase; letter-spacing: .04em; padding: 2px 0; }
 .colh span { text-align: center; }
+.row.adm, .colh.adm { grid-template-columns: minmax(0, 1fr) auto auto auto auto; }
+.addz select { flex: 1; max-width: none; }
 .rn { min-width: 0; display: flex; flex-direction: column; gap: 1px; }
 .nm { font-size: .9rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: flex; align-items: center; gap: 4px; }
 .nm ha-icon { --mdc-icon-size: 15px; color: var(--sc-water); flex: none; }
@@ -420,6 +422,7 @@ input[type=range] { width: 100%; accent-color: var(--sc-water); }
   .sv { min-width: 38px; }
   .colh span:nth-child(3), .row .st.max { display: none; }
   .colh, .row { grid-template-columns: minmax(0, 1fr) auto auto; }
+  .colh.adm, .row.adm { grid-template-columns: minmax(0, 1fr) auto auto auto; }
 }
 `;
 
@@ -512,20 +515,29 @@ class SettingsPanel {
   }
 
   t_zones(d, admin) {
-    if (!d.zones.length) return `<div class="hint">No zones yet. Add your valves under Settings → Devices & services → Sprinkler Control → Configure → Zones.</div>`;
+    const used = new Set(d.zones.map((z) => z.entity));
+    const free = (d.options?.valves || []).filter((v) => !used.has(v.id));
+    const add = admin ? `<div class="row two addz"><select data-newzone><option value="">Add a valve as a zone…</option>
+        ${free.map((v) => `<option value="${esc(v.id)}">${esc(v.name)}</option>`).join("")}</select>
+        <button class="pill pri" data-addzone><ha-icon icon="mdi:plus"></ha-icon>Add zone</button></div>` : "";
+    if (!d.zones.length) return `<div class="hint">No zones yet.</div>${add}`;
+    const cls = admin ? "row adm" : "row";
     const rows = d.zones.map((z) => {
       const s = zoneStatus(d, z.id, this.hass?.states?.[z.entity]?.state, hub.now());
       const busy = s.kind === "running" || s.kind === "queued" || s.kind === "external";
-      return `<div class="row">
+      return `<div class="${cls}">
         <div class="rn"><div class="nm"><ha-icon icon="${esc(z.icon || "mdi:sprinkler-variant")}"></ha-icon>${esc(z.name)}</div>
           <div class="cur ${s.kind === "running" ? "on" : ""}" data-live="${z.id}">${esc(s.text)}</div></div>
         ${stepper(`zmin:${z.id}`, z.minutes, "min", admin, "")}
         ${stepper(`zmax:${z.id}`, z.max_minutes, "min", admin, "max")}
         <button class="ib ${busy ? "stop" : "run"}" data-zrun="${z.id}" ${s.kind === "unavailable" ? "disabled" : ""} title="${busy ? "Stop" : "Water now"}">
-          <ha-icon icon="${busy ? "mdi:stop" : "mdi:play"}"></ha-icon></button></div>`;
+          <ha-icon icon="${busy ? "mdi:stop" : "mdi:play"}"></ha-icon></button>
+        ${admin ? `<button class="ib x" data-zdel="${z.id}" title="Remove zone"><ha-icon icon="mdi:delete-outline"></ha-icon></button>` : ""}</div>`;
     });
-    return `<div class="colh"><span></span><span>Tap waters</span><span>Max</span><span></span></div>${rows.join("")}
-      <div class="hint">"Max" is a safety limit: a zone is closed after this time, also when it was opened somewhere else. Zones always water one at a time.</div>`;
+    return `<div class="colh ${admin ? "adm" : ""}"><span></span><span>Tap waters</span><span>Max</span><span></span>${admin ? "<span></span>" : ""}</div>${rows.join("")}
+      ${add}
+      <div class="hint">"Max" is a safety limit: a zone is closed after this time, also when it was opened somewhere else. Zones always water one at a time.
+        Removing a zone also takes it out of every schedule. Names and icons: Settings → Devices &amp; services → Sprinkler Control → Configure.</div>`;
   }
 
   t_schedules(d, admin) {
@@ -666,6 +678,16 @@ class SettingsPanel {
       } else if (parts[0] === "rainprob") this.save("settings", { rain_probability: Math.min(100, Math.max(0, v)) });
       else if (parts[0] === "freeze") this.save("settings", { freeze_temp: v });
       else if (parts[0] === "gap") this.save("settings", { gap_seconds: Math.max(0, v) });
+    }));
+    $$("[data-addzone]").forEach((b) => (b.onclick = () => {
+      const sel = this.root.querySelector("[data-newzone]");
+      if (sel?.value) this.ws({ type: `${DOMAIN}/zone/ensure`, entity: sel.value });
+    }));
+    $$("[data-zdel]").forEach((b) => (b.onclick = () => {
+      const z = zone(b.dataset.zdel);
+      if (confirm(`Remove the zone "${z.name}"? It is also taken out of every schedule.`)) {
+        this.ws({ type: `${DOMAIN}/delete`, kind: "zone", item: z.id });
+      }
     }));
     const seasonal = this.root.querySelector("[data-seasonal]");
     if (seasonal) {

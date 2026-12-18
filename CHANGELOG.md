@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.1
+
+- Settings card, Zones tab: **Add zone** picks any valve that isn't a zone yet, and each zone has a **Remove** button. Removing a zone takes it out of every schedule. Zones were never fixed: you can also add and remove them under Configure → Zones.
+
 ## 0.2.0
 
 - All settings are now in the integration: Settings → Devices & services → Sprinkler Control → Configure, with Zones, Schedules and Rain & rules. When you add the integration, it asks for your valves.
