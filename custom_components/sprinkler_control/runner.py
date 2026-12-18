@@ -63,7 +63,7 @@ class SprinklerRunner:
                 self._guard_external(zone)
 
     @callback
-    def async_stop(self) -> None:
+    def async_stop(self, save: bool = True) -> None:
         for u in self._unsubs:
             u()
         self._unsubs.clear()
@@ -73,7 +73,7 @@ class SprinklerRunner:
             self._timer()
         for t in self._ext_timers.values():
             t()
-        self._persist()
+        self._persist(save)
 
     async def _restore(self) -> None:
         saved = self.data.run_state or {}
@@ -373,9 +373,10 @@ class SprinklerRunner:
         self.data.add_history({"time": dt_util.now().isoformat(timespec="seconds"), "result": result,
                                **{k: v for k, v in kw.items() if v is not None}})
 
-    def _persist(self) -> None:
+    def _persist(self, save: bool = True) -> None:
         self.data.run_state = {"current": self.current, "queue": self.queue} if self.current else {}
-        self.data.schedule_save()
+        if save:
+            self.data.schedule_save()
 
     @callback
     def _changed(self) -> None:

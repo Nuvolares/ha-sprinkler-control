@@ -21,6 +21,7 @@ from homeassistant.components.http import StaticPathConfig
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, ServiceCall, callback
 from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.event import async_call_later
 from homeassistant.helpers.start import async_at_started
 from homeassistant.helpers.typing import ConfigType
@@ -114,7 +115,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: SprinklerConfigEntry) ->
         if not pending:
             pending.append(async_call_later(hass, 2, _reload))
 
-    data.on_structure_change = _structure_changed
     entry.async_on_unload(lambda: pending and pending[0]())
     entry.runtime_data = ctl
     hass.data[DOMAIN] = ctl
@@ -123,18 +123,35 @@ async def async_setup_entry(hass: HomeAssistant, entry: SprinklerConfigEntry) ->
         for entity_id in entry.data["initial_valves"]:
             await data.ensure_zone(entity_id)
         hass.config_entries.async_update_entry(entry, data={})
+    data.on_structure_change = _structure_changed
+    _remove_stale_entities(hass, entry, data)
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
     async def _start(_hass: HomeAssistant) -> None:
         await runner.async_start()
 
     entry.async_on_unload(async_at_started(hass, _start))
-    entry.async_on_unload(runner.async_stop)
     return True
+
+
+def _remove_stale_entities(hass: HomeAssistant, entry: SprinklerConfigEntry, data: SprinklerData) -> None:
+    """Entities of zones and schedules that were deleted would stay 'unavailable' forever: remove them."""
+    valid = {f"{DOMAIN}_status", f"{DOMAIN}_stop_all", f"{DOMAIN}_seasonal", f"{DOMAIN}_rain_delay"}
+    valid |= {f"{DOMAIN}_{zid}_water" for zid in data.zones}
+    valid |= {f"{DOMAIN}_{pid}_{kind}" for pid in data.programs for kind in ("next", "enabled", "run")}
+    reg = er.async_get(hass)
+    for ent in er.async_entries_for_config_entry(reg, entry.entry_id):
+        if ent.unique_id not in valid:
+            reg.async_remove(ent.entity_id)
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: SprinklerConfigEntry) -> bool:
     unloaded = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     if unloaded:
+        ctl = entry.runtime_data
+        # Stop and save right now. A delayed save from this old copy could land after the
+        # reloaded copy saved a change (e.g. a new schedule) and overwrite it.
+        ctl.runner.async_stop(save=False)
+        await ctl.data.async_save(notify=False)
         hass.data.pop(DOMAIN, None)
     return unloaded

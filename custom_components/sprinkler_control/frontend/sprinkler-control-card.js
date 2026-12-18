@@ -14,7 +14,7 @@
  * The same settings are under Settings → Devices & services → Sprinkler Control → Configure.
  */
 
-const VERSION = "0.3.0";
+const VERSION = "0.3.1";
 const DOMAIN = "sprinkler_control";
 const DAYS = ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"];
 const Base = typeof HTMLElement !== "undefined" ? HTMLElement : class {};
@@ -539,9 +539,12 @@ class SettingsPanel {
   t_zones(d, admin) {
     const used = new Set(d.zones.map((z) => z.entity));
     const free = (d.options?.valves || []).filter((v) => !used.has(v.id));
-    const add = admin ? `<div class="row two addz"><select data-newzone><option value="">Add a valve as a zone…</option>
+    const add = !admin ? "" : free.length
+      ? `<div class="row two addz"><select data-newzone><option value="">Add a valve as a zone…</option>
         ${free.map((v) => `<option value="${esc(v.id)}">${esc(v.name)}</option>`).join("")}</select>
-        <button class="pill pri" data-addzone><ha-icon icon="mdi:plus"></ha-icon>Add zone</button></div>` : "";
+        <button class="pill pri" data-addzone><ha-icon icon="mdi:plus"></ha-icon>Add zone</button></div>`
+      : `<div class="hint">All your valves are zones already. When you add a new valve to Home Assistant, it shows up here to add as a zone.
+        (A switch-type valve can be added in Configure → Zones → Add a zone.)</div>`;
     if (!d.zones.length) return `<div class="hint">No zones yet.</div>${add}`;
     const cls = admin ? "row adm" : "row";
     const rows = d.zones.map((z) => {

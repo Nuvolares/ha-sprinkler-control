@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.1
+
+- Entities of deleted zones and schedules are removed, so no unavailable leftovers stay behind.
+- Fix: after a reload, the old copy no longer writes its data 1 s later. That late write could overwrite a schedule created or changed right after the reload.
+- Add zone only offers valves that aren't zones yet; the card explains when every valve is already a zone.
+- No extra reload right after the integration is first added.
+
 ## 0.3.0
 
 - Everything the card can do is now in the integration too. Configure has new steps: Water now, Rain delay, History.

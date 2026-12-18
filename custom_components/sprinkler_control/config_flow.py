@@ -116,7 +116,9 @@ class SprinklerOptionsFlow(OptionsFlow):
                 errors["base"] = "zone_exists" if str(err) == "exists" else "invalid"
         schema: dict[Any, Any] = {}
         if not zone.get("id"):
-            schema[vol.Required("entity")] = VALVE_SELECTOR
+            used = [z["entity"] for z in self._data.zones.values()]
+            schema[vol.Required("entity")] = selector.EntitySelector(selector.EntitySelectorConfig(
+                domain=["valve", "switch"], exclude_entities=used))
         schema.update({
             vol.Optional("name", description={"suggested_value": zone.get("name")}): selector.TextSelector(),
             vol.Required("minutes", default=zone.get("minutes", 10)): MINUTES,
