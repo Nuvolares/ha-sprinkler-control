@@ -13,6 +13,22 @@ run_zone:
           max: 240
           step: 0.5
           unit_of_measurement: min
+toggle_zone:
+  fields:
+    zone:
+      required: true
+      example: valve.sprinkler_zone_1
+      selector:
+        entity:
+          domain: [valve, switch]
+    minutes:
+      example: 10
+      selector:
+        number:
+          min: 0.5
+          max: 240
+          step: 0.5
+          unit_of_measurement: min
 run_program:
   fields:
     program:

@@ -6,7 +6,7 @@ integration serves itself (custom:sprinkler-control-card): tap a zone to
 water, long-press it for its settings, schedules and rules.
 
 Entities: sensor.sprinkler_control_status, one switch and one "next run"
-sensor per schedule. Services: run_zone, run_program, stop, rain_delay.
+sensor per schedule. Services: run_zone, toggle_zone, run_program, stop, rain_delay.
 """
 
 from __future__ import annotations
@@ -58,6 +58,17 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     async def run_zone(call: ServiceCall) -> None:
         await _ctl(hass).runner.run_zone(call.data["zone"], call.data.get("minutes"))
 
+    async def toggle_zone(call: ServiceCall) -> None:
+        """For a tile card's tap: start the zone, or stop it when it is running, queued or open."""
+        runner = _ctl(hass).runner
+        zone = _ctl(hass).data.resolve_zone(call.data["zone"])
+        busy = (runner.current and runner.current["zone"] == zone["id"]) or zone["id"] in runner.external \
+            or any(q["zone"] == zone["id"] for q in runner.queue)
+        if busy:
+            await runner.stop_zone(zone["id"])
+        else:
+            await runner.run_zone(zone["id"], call.data.get("minutes"))
+
     async def run_program(call: ServiceCall) -> None:
         await _ctl(hass).runner.run_program(call.data["program"], scheduled=call.data.get("apply_rules", False))
 
@@ -71,6 +82,8 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         await _ctl(hass).runner.rain_delay(call.data["hours"])
 
     hass.services.async_register(DOMAIN, "run_zone", run_zone, vol.Schema({
+        vol.Required("zone"): cv.string, vol.Optional("minutes"): vol.All(vol.Coerce(float), vol.Range(min=0.5, max=240))}))
+    hass.services.async_register(DOMAIN, "toggle_zone", toggle_zone, vol.Schema({
         vol.Required("zone"): cv.string, vol.Optional("minutes"): vol.All(vol.Coerce(float), vol.Range(min=0.5, max=240))}))
     hass.services.async_register(DOMAIN, "run_program", run_program, vol.Schema({
         vol.Required("program"): cv.string, vol.Optional("apply_rules", default=False): cv.boolean}))
@@ -88,6 +101,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: SprinklerConfigEntry) ->
     data.on_structure_change = lambda: hass.config_entries.async_schedule_reload(entry.entry_id)
     entry.runtime_data = ctl
     hass.data[DOMAIN] = ctl
+    # valves picked when the integration was added become zones (once)
+    if entry.data.get("initial_valves"):
+        for entity_id in entry.data["initial_valves"]:
+            await data.ensure_zone(entity_id)
+        hass.config_entries.async_update_entry(entry, data={})
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
     async def _start(_hass: HomeAssistant) -> None:

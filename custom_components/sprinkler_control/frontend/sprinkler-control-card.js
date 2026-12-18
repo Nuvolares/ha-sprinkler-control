@@ -1,18 +1,22 @@
 /*
- * Sprinkler Control Card (served by the sprinkler_control integration)
+ * Sprinkler Control cards (served by the sprinkler_control integration)
  *
+ * Zone button — tap to water, tap again to stop:
  *   type: custom:sprinkler-control-card
  *   entity: valve.sprinkler_zone_1     # the zone's valve (or switch)
  *   name: Front Lawn                   # optional, else the zone name
  *
- * Tap: water this zone for its default minutes (tap again to stop).
- * Long-press (or right-click): settings for the zone, the schedules, the rain rules and history.
+ * Settings for every zone, schedule and rain rule (like the climate settings card):
+ *   type: custom:sprinkler-control-settings-card
+ *   display: tile                      # tile = button + popup (default), full = everything in the card
+ *   title: Sprinklers                  # optional
+ *
+ * The same settings are under Settings → Devices & services → Sprinkler Control → Configure.
  */
 
-const VERSION = "0.1.1";
+const VERSION = "0.2.0";
 const DOMAIN = "sprinkler_control";
 const DAYS = ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"];
-const HOLD_MS = 500;
 const Base = typeof HTMLElement !== "undefined" ? HTMLElement : class {};
 
 /* ------------------------------------------------------------------ */
@@ -51,7 +55,7 @@ export function fmtNext(iso, now = new Date()) {
 }
 
 /**
- * What the tile shows for a zone.
+ * What a zone is doing.
  * kind: running | queued | external | unavailable | idle
  */
 export function zoneStatus(data, zoneId, valveState, nowSec) {
@@ -74,6 +78,18 @@ export function zoneStatus(data, zoneId, valveState, nowSec) {
   return { kind: "idle", text: n ? `Next ${fmtNext(n.iso)}` : "Off", progress: 0 };
 }
 
+/** One-line status for the whole system (settings tile / header chip). */
+export function systemStatus(data, nowSec) {
+  const st = data?.state || {};
+  const zones = Object.fromEntries((data?.zones || []).map((z) => [z.id, z.name]));
+  if (st.current) return { on: true, text: `${zones[st.current.zone] || "Watering"} · ${fmtDuration(st.current.ends - nowSec)}` };
+  if (data?.settings?.rain_delay_until && new Date(data.settings.rain_delay_until) > new Date(nowSec * 1000)) {
+    return { on: false, text: `Rain delay · ${fmtNext(data.settings.rain_delay_until)}` };
+  }
+  const next = Object.entries(st.next || {}).filter(([, v]) => v).sort((a, b) => (a[1] < b[1] ? -1 : 1))[0];
+  return { on: false, text: next ? `Next ${fmtNext(next[1])}` : "No schedule" };
+}
+
 /* ------------------------------------------------------------------ */
 /* One shared subscription for every card on the page                 */
 /* ------------------------------------------------------------------ */
@@ -81,12 +97,12 @@ export function zoneStatus(data, zoneId, valveState, nowSec) {
 const hub = {
   data: null,
   skew: 0,
-  now() {
-    return Date.now() / 1000 + (this.skew || 0);
-  },
   listeners: new Set(),
   unsub: null,
   conn: null,
+  now() {
+    return Date.now() / 1000 + (this.skew || 0);
+  },
   async connect(hass) {
     if (this.conn === hass.connection && (this.unsub || this.pending)) return;
     this.conn = hass.connection;
@@ -97,7 +113,6 @@ const hub = {
       this.admin = first.admin;
       this._set(first);
       this.unsub = await hass.connection.subscribeMessage((msg) => this._set(msg), { type: `${DOMAIN}/subscribe` });
-      this.error = null;
     } catch (err) {
       this.error = err?.message || String(err);
       this._emit();
@@ -117,7 +132,15 @@ const hub = {
   },
 };
 
-const CARD_CSS = `
+function esc(s) {
+  return String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+}
+
+/* ------------------------------------------------------------------ */
+/* Zone button                                                        */
+/* ------------------------------------------------------------------ */
+
+const ZONE_CSS = `
 :host { display: block; height: 100%; }
 ha-card {
   height: 100%; box-sizing: border-box; cursor: pointer; user-select: none; -webkit-user-select: none;
@@ -128,7 +151,7 @@ ha-card {
   transition: box-shadow .15s ease, border-color .15s ease, transform .1s ease; -webkit-tap-highlight-color: transparent;
 }
 ha-card:hover { border-color: rgba(106,116,211,0.45); box-shadow: 0 12px 40px rgba(0,0,0,0.5); }
-ha-card.pressed { transform: scale(0.972); box-shadow: 0 3px 14px rgba(0,0,0,0.35); }
+ha-card:active { transform: scale(0.972); box-shadow: 0 3px 14px rgba(0,0,0,0.35); }
 .ring { position: relative; width: 44px; height: 44px; }
 .ring svg { position: absolute; inset: 0; transform: rotate(-90deg); }
 .ring circle { fill: none; stroke-width: 3; }
@@ -141,7 +164,7 @@ ha-card.pressed { transform: scale(0.972); box-shadow: 0 3px 14px rgba(0,0,0,0.3
 .running .ring .track { stroke: rgba(79,163,247,0.18); }
 .running .icon ha-icon { animation: spray 1.6s ease-in-out infinite; }
 .queued .icon, .external .icon { background: rgba(79,163,247,0.12); color: #4fa3f7; }
-.unavailable { opacity: .55; }
+.unavailable { opacity: .55; cursor: default; }
 @keyframes spray { 0%,100% { transform: scale(1); } 50% { transform: scale(1.12); } }
 .name { font-weight: 500; font-size: 14px; color: var(--primary-text-color); text-align: center; line-height: 1.2;
   max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -170,7 +193,6 @@ class SprinklerControlCard extends Base {
   setConfig(config) {
     if (!config || !config.entity) throw new Error("Set 'entity' to the zone's valve (valve.* or switch.*)");
     this._config = config;
-    this._zone = null;
     this._render();
   }
 
@@ -200,56 +222,20 @@ class SprinklerControlCard extends Base {
   }
 
   _zoneRec() {
-    const d = hub.data;
-    return d?.zones?.find((z) => z.entity === this._config.entity) || null;
-  }
-
-  async _ensureZone() {
-    let z = this._zoneRec();
-    if (z) return z;
-    z = await this._hass.callWS({ type: `${DOMAIN}/zone/ensure`, entity: this._config.entity });
-    return z;
+    return hub.data?.zones?.find((z) => z.entity === this._config.entity) || null;
   }
 
   _build() {
-    this.shadowRoot.innerHTML = `<style>${CARD_CSS}</style>
-      <ha-card>
+    this.shadowRoot.innerHTML = `<style>${ZONE_CSS}</style>
+      <ha-card tabindex="0" role="button">
         <div class="ring"><svg viewBox="0 0 44 44"><circle class="track" cx="22" cy="22" r="20.5"></circle>
           <circle class="bar" cx="22" cy="22" r="20.5"></circle></svg>
           <div class="icon"><ha-icon></ha-icon></div></div>
         <div class="name"></div><div class="sub"></div><div class="warn" hidden></div>
       </ha-card>`;
     const card = this.shadowRoot.querySelector("ha-card");
-    let holdTimer = null;
-    let held = false;
-    const down = (ev) => {
-      if (ev.button && ev.button !== 0) return;
-      held = false;
-      card.classList.add("pressed");
-      holdTimer = setTimeout(() => {
-        held = true;
-        card.classList.remove("pressed");
-        navigator.vibrate?.(30);
-        this._openDialog();
-      }, HOLD_MS);
-    };
-    const cancel = () => {
-      clearTimeout(holdTimer);
-      card.classList.remove("pressed");
-    };
-    card.addEventListener("pointerdown", down);
-    card.addEventListener("pointerleave", cancel);
-    card.addEventListener("pointercancel", cancel);
-    card.addEventListener("pointerup", () => {
-      cancel();
-      if (!held) this._tap();
-    });
-    card.addEventListener("contextmenu", (ev) => {
-      ev.preventDefault();
-      cancel();
-      held = true;
-      this._openDialog();
-    });
+    card.addEventListener("click", () => this._tap());
+    card.addEventListener("keydown", (ev) => (ev.key === "Enter" || ev.key === " ") && this._tap());
     this._els = {
       card,
       bar: this.shadowRoot.querySelector(".bar"),
@@ -263,426 +249,603 @@ class SprinklerControlCard extends Base {
   async _tap() {
     if (!this._hass) return;
     try {
-      const zone = await this._ensureZone();
+      let zone = this._zoneRec();
+      if (!zone) zone = await this._hass.callWS({ type: `${DOMAIN}/zone/ensure`, entity: this._config.entity });
       const s = zoneStatus(hub.data, zone.id, this._hass.states[this._config.entity]?.state, hub.now());
       if (s.kind === "unavailable") return;
-      if (s.kind === "running" || s.kind === "queued" || s.kind === "external") {
-        await this._hass.callWS({ type: `${DOMAIN}/stop`, zone: zone.id });
-      } else {
-        await this._hass.callWS({ type: `${DOMAIN}/run`, zone: zone.id });
-      }
+      const busy = s.kind === "running" || s.kind === "queued" || s.kind === "external";
+      await this._hass.callWS({ type: `${DOMAIN}/${busy ? "stop" : "run"}`, zone: zone.id });
     } catch (err) {
-      this._flash(err?.message || String(err));
-    }
-  }
-
-  _flash(msg) {
-    this._err = msg;
-    clearTimeout(this._errT);
-    this._errT = setTimeout(() => {
-      this._err = null;
+      this._err = err?.message || String(err);
+      clearTimeout(this._errT);
+      this._errT = setTimeout(() => {
+        this._err = null;
+        this._render();
+      }, 5000);
       this._render();
-    }, 5000);
-    this._render();
-  }
-
-  async _openDialog() {
-    if (!this._hass) return;
-    try {
-      const zone = await this._ensureZone();
-      const dlg = document.createElement("sprinkler-control-dialog");
-      dlg.open(this._hass, zone.id);
-      document.body.appendChild(dlg);
-    } catch (err) {
-      this._flash(err?.message || String(err));
     }
   }
 
   _render() {
     if (!this._config) return;
     if (!this._els) this._build();
-    const hass = this._hass;
     const e = this._els;
-    const state = hass?.states?.[this._config.entity];
+    const state = this._hass?.states?.[this._config.entity];
     const zone = this._zoneRec();
-    const name = this._config.name || zone?.name || state?.attributes?.friendly_name || this._config.entity;
     const s = zone
       ? zoneStatus(hub.data, zone.id, state?.state, hub.now())
-      : { kind: state?.state === "unavailable" ? "unavailable" : "idle", text: state ? (state.state === "open" || state.state === "on" ? "Open" : "Off") : "Unknown entity", progress: 0 };
+      : { kind: state?.state === "unavailable" ? "unavailable" : "idle", text: state ? "Off" : "Unknown entity", progress: 0 };
     e.card.className = s.kind;
     e.icon.setAttribute("icon", this._config.icon || zone?.icon || "mdi:sprinkler-variant");
-    e.name.textContent = name;
+    e.name.textContent = this._config.name || zone?.name || state?.attributes?.friendly_name || this._config.entity;
     e.sub.textContent = s.text;
     const circ = 2 * Math.PI * 20.5;
     e.bar.style.strokeDasharray = `${circ}`;
     e.bar.style.strokeDashoffset = `${circ * (1 - (s.kind === "running" ? s.progress : 0))}`;
-    const warn = this._err || (hub.error && !hub.data ? "Sprinkler Control integration not set up" : "");
+    const warn = this._err || (hub.error && !hub.data ? "Sprinkler Control integration is not set up" : "");
     e.warn.hidden = !warn;
     e.warn.textContent = warn;
   }
 }
 
 /* ------------------------------------------------------------------ */
-/* Settings dialog (lives on document.body, above every dashboard)    */
+/* Settings card (same look as the climate settings card)             */
 /* ------------------------------------------------------------------ */
 
-const DLG_CSS = `
-:host { position: fixed; inset: 0; z-index: 9999; display: flex; align-items: center; justify-content: center;
-  font-family: var(--ha-font-family-body, Roboto, sans-serif); color: var(--primary-text-color, #e8e8ef); }
-.scrim { position: absolute; inset: 0; background: rgba(5,8,20,0.55); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); }
-.panel { position: relative; width: min(560px, 94vw); max-height: 88vh; display: flex; flex-direction: column;
-  background: rgba(30, 32, 44, 0.92); backdrop-filter: blur(24px) saturate(1.6); -webkit-backdrop-filter: blur(24px) saturate(1.6);
-  border: 0.5px solid rgba(255,255,255,0.14); border-radius: 20px; box-shadow: 0 20px 60px rgba(0,0,0,0.55); overflow: hidden; }
-header { display: flex; align-items: center; gap: 10px; padding: 16px 18px 8px; }
-header h2 { margin: 0; font-size: 18px; font-weight: 600; flex: 1; }
-header ha-icon { color: #4fa3f7; }
-.x { background: none; border: 0; color: inherit; cursor: pointer; padding: 6px; border-radius: 50%; }
-.x:hover { background: rgba(255,255,255,0.08); }
-nav { display: flex; gap: 4px; padding: 4px 14px 10px; border-bottom: 1px solid rgba(255,255,255,0.08); }
-nav button { flex: 1; background: none; border: 0; color: var(--secondary-text-color, #a0a4b8); font: inherit; font-size: 13px;
-  padding: 8px 6px; border-radius: 10px; cursor: pointer; }
-nav button.on { background: rgba(106,116,211,0.22); color: var(--primary-text-color, #fff); font-weight: 600; }
-main { overflow-y: auto; padding: 14px 18px 18px; display: flex; flex-direction: column; gap: 14px; }
-.row { display: flex; align-items: center; gap: 10px; justify-content: space-between; }
-.row label, .lbl { font-size: 13px; color: var(--secondary-text-color, #a0a4b8); }
-.hint { font-size: 12px; color: var(--secondary-text-color, #a0a4b8); opacity: .85; margin-top: -8px; }
-input[type=text], input[type=time], input[type=number], select {
-  font: inherit; font-size: 14px; color: inherit; background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.12);
-  border-radius: 10px; padding: 8px 10px; min-width: 0; color-scheme: dark; }
-input[type=text] { flex: 1; }
-select { flex: 1; max-width: 60%; }
-.step { display: inline-flex; align-items: center; gap: 4px; background: rgba(255,255,255,0.06); border-radius: 12px; padding: 2px; }
-.step button { width: 32px; height: 32px; border-radius: 10px; border: 0; background: none; color: inherit; font-size: 18px; cursor: pointer; }
-.step button:hover { background: rgba(255,255,255,0.1); }
-.step span { min-width: 64px; text-align: center; font-weight: 600; font-size: 14px; }
-.chips { display: flex; flex-wrap: wrap; gap: 6px; }
-.chip { border: 1px solid rgba(255,255,255,0.14); background: rgba(255,255,255,0.04); color: inherit; font: inherit; font-size: 13px;
-  padding: 6px 12px; border-radius: 999px; cursor: pointer; }
-.chip.on { background: rgba(79,163,247,0.25); border-color: rgba(79,163,247,0.6); }
-.chip.day { width: 38px; padding: 6px 0; text-align: center; }
-.btn { border: 0; border-radius: 12px; padding: 9px 14px; font: inherit; font-size: 14px; font-weight: 600; cursor: pointer;
-  background: rgba(106,116,211,0.35); color: #fff; }
-.btn.blue { background: #2f7fd6; }
-.btn.red { background: rgba(219,68,55,0.85); }
-.btn.ghost { background: rgba(255,255,255,0.08); color: inherit; font-weight: 500; }
-.btn:disabled { opacity: .45; cursor: default; }
-.box { background: rgba(255,255,255,0.04); border: 0.5px solid rgba(255,255,255,0.1); border-radius: 14px; padding: 12px;
-  display: flex; flex-direction: column; gap: 10px; }
-.box.off { opacity: .6; }
-.box h3 { margin: 0; font-size: 15px; font-weight: 600; flex: 1; }
-.sum { font-size: 12px; color: var(--secondary-text-color, #a0a4b8); }
-.zl { display: flex; align-items: center; gap: 8px; }
-.zl .n { flex: 1; font-size: 14px; }
-.zl input[type=number] { width: 64px; }
-.toggle { position: relative; width: 40px; height: 22px; flex: none; appearance: none; -webkit-appearance: none; margin: 0;
-  border-radius: 999px; background: rgba(255,255,255,0.18); cursor: pointer; transition: background .15s; }
-.toggle::after { content: ""; position: absolute; top: 3px; left: 3px; width: 16px; height: 16px; border-radius: 50%; background: #fff; transition: left .15s; }
-.toggle:checked { background: #2f7fd6; }
-.toggle:checked::after { left: 21px; }
-input[type=range] { flex: 1; accent-color: #4fa3f7; }
-.hist { display: flex; gap: 10px; font-size: 13px; padding: 6px 0; border-bottom: 1px solid rgba(255,255,255,0.06); }
-.hist .t { color: var(--secondary-text-color, #a0a4b8); width: 92px; flex: none; }
-.hist .r { width: 74px; flex: none; font-weight: 600; text-transform: capitalize; }
-.r.skipped, .r.failed, .r.safety_close { color: #f7a23b; }
-.err { background: rgba(219,68,55,0.18); color: #ff8a80; border-radius: 10px; padding: 8px 12px; font-size: 13px; }
-.ro { font-size: 12px; color: #f7a23b; }
-.ver { text-align: right; font-size: 11px; opacity: .5; }
+const SET_CSS = `
+:host {
+  --sc-water: #4fa3f7;
+  --sc-muted: var(--secondary-text-color);
+  --sc-line: var(--divider-color, rgba(127,127,127,.2));
+  --sc-soft: color-mix(in srgb, var(--primary-text-color) 7%, transparent);
+  --sc-card: var(--ha-card-background, var(--card-background-color, #fff));
+}
+:host { display: block; height: 100%; }
+ha-card { position: relative; overflow: hidden; container-type: inline-size; height: 100%; box-sizing: border-box; }
+ha-card.full { padding: 10px 12px 8px; }
+button { font: inherit; color: inherit; background: none; border: 0; padding: 0; margin: 0; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 1px; }
+button:disabled { cursor: default; }
+/* tile */
+.tile { display: flex; align-items: center; gap: 10px; width: 100%; height: 100%; min-height: 56px; padding: 10px 12px; text-align: left; box-sizing: border-box; }
+.tile:hover { background: var(--sc-soft); }
+.ti { width: 36px; height: 36px; border-radius: 50%; display: flex; align-items: center; justify-content: center; flex: none;
+  background: color-mix(in srgb, var(--sc-water) 18%, transparent); color: var(--sc-water); }
+.ti ha-icon { --mdc-icon-size: 22px; }
+.ti.on ha-icon { animation: spray 1.6s ease-in-out infinite; }
+@keyframes spray { 0%,100% { transform: scale(1); } 50% { transform: scale(1.12); } }
+.tx { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.tn { font-weight: 600; font-size: .92rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tsub { font-size: .78rem; color: var(--sc-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tsub.on { color: var(--sc-water); font-weight: 600; }
+.tile > .chev { --mdc-icon-size: 20px; color: var(--sc-muted); flex: none; }
+/* panel */
+.hd { display: flex; align-items: center; gap: 6px; min-height: 32px; }
+.hd > ha-icon { --mdc-icon-size: 20px; color: var(--sc-water); flex: none; }
+.ttl { flex: 1; min-width: 0; font-weight: 600; font-size: 1rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.chip { display: flex; align-items: center; gap: 4px; height: 28px; padding: 0 10px 0 8px; border-radius: 14px; background: var(--sc-soft); font-size: .78rem; color: var(--sc-muted); flex: none; transition: background .15s, color .15s; }
+.chip ha-icon { --mdc-icon-size: 16px; }
+.chip.on { background: color-mix(in srgb, var(--sc-water) 18%, transparent); color: var(--sc-water); font-weight: 600; }
+.ib { width: 32px; height: 32px; border-radius: 50%; display: flex; align-items: center; justify-content: center; color: var(--primary-color); flex: none; }
+.ib.x { color: var(--sc-muted); }
+.ib.run { color: var(--sc-water); background: color-mix(in srgb, var(--sc-water) 14%, transparent); }
+.ib.stop { color: #fff; background: var(--error-color, #db4437); }
+.ib ha-icon { --mdc-icon-size: 21px; }
+.ib:disabled { opacity: .35; }
+.ib:not(:disabled):hover, .chip:hover { background: color-mix(in srgb, var(--primary-color) 12%, transparent); }
+.seg { display: flex; gap: 2px; margin: 8px 0 4px; padding: 3px; border-radius: 12px; background: var(--sc-soft); }
+.sg { flex: 1; min-width: 0; display: flex; align-items: center; justify-content: center; gap: 5px; height: 30px; border-radius: 9px; font-size: .8rem; color: var(--sc-muted); transition: background .15s, color .15s; }
+.sg span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sg ha-icon { --mdc-icon-size: 16px; flex: none; }
+.sg.on { background: var(--sc-card); color: var(--primary-text-color); font-weight: 600; box-shadow: 0 1px 3px rgba(0,0,0,.18); }
+.row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto auto; align-items: center; gap: 6px; padding: 6px 0; border-top: 1px solid var(--sc-line); }
+.row:first-child { border-top: 0; }
+.row.two { grid-template-columns: minmax(0, 1fr) auto; }
+.colh { display: grid; grid-template-columns: minmax(0, 1fr) auto auto auto; gap: 6px; font-size: .68rem; color: var(--sc-muted); text-transform: uppercase; letter-spacing: .04em; padding: 2px 0; }
+.colh span { text-align: center; }
+.rn { min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.nm { font-size: .9rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: flex; align-items: center; gap: 4px; }
+.nm ha-icon { --mdc-icon-size: 15px; color: var(--sc-water); flex: none; }
+.cur { font-size: .72rem; color: var(--sc-muted); min-height: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cur.on { color: var(--sc-water); font-weight: 600; }
+.st { --c: var(--sc-water); display: flex; align-items: center; height: 32px; border-radius: 16px; background: color-mix(in srgb, var(--c) 13%, transparent); }
+.st.max { --c: var(--accent-color, #7c4dff); }
+.st.off { --c: var(--sc-muted); }
+.sb { width: 30px; height: 32px; display: flex; align-items: center; justify-content: center; color: var(--c); border-radius: 16px; touch-action: manipulation; }
+.sb ha-icon { --mdc-icon-size: 16px; }
+.sb:disabled { opacity: .3; }
+.sb:not(:disabled):hover { background: color-mix(in srgb, var(--c) 14%, transparent); }
+.sv { min-width: 46px; text-align: center; font-variant-numeric: tabular-nums; font-weight: 600; font-size: .88rem; }
+.tm { display: flex; align-items: center; gap: 4px; height: 32px; padding: 0 4px 0 8px; border-radius: 16px; background: color-mix(in srgb, var(--primary-color) 11%, transparent); }
+.tm ha-icon { --mdc-icon-size: 15px; color: var(--primary-color); flex: none; }
+.tm input { font: inherit; font-size: .88rem; font-weight: 600; font-variant-numeric: tabular-nums; color: inherit; background: none; border: 0; padding: 0 2px; width: 6.6em; min-width: 0; color-scheme: light dark; }
+.tm .del { color: var(--sc-muted); }
+.tm .del ha-icon { --mdc-icon-size: 14px; color: inherit; }
+.wrap { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.day { width: 36px; height: 30px; border-radius: 15px; background: var(--sc-soft); font-size: .78rem; color: var(--sc-muted); }
+.day.on { background: color-mix(in srgb, var(--sc-water) 22%, transparent); color: var(--sc-water); font-weight: 700; }
+.prog { border-top: 1px solid var(--sc-line); padding: 8px 0; display: flex; flex-direction: column; gap: 8px; }
+.prog:first-of-type { border-top: 0; }
+.ph { display: flex; align-items: center; gap: 8px; }
+.ph .rn { flex: 1; }
+.ck { width: 32px; height: 32px; display: flex; align-items: center; justify-content: center; color: var(--sc-muted); border-radius: 50%; flex: none; }
+.ck.on { color: var(--sc-water); }
+.ck ha-icon { --mdc-icon-size: 22px; }
+.pill { height: 30px; padding: 0 12px; border-radius: 15px; background: var(--sc-soft); font-size: .8rem; font-weight: 600; display: inline-flex; align-items: center; gap: 4px; }
+.pill ha-icon { --mdc-icon-size: 16px; }
+.pill.pri { background: var(--primary-color); color: var(--text-primary-color, #fff); }
+.pill.water { background: color-mix(in srgb, var(--sc-water) 20%, transparent); color: var(--sc-water); }
+.pill.on { background: color-mix(in srgb, var(--sc-water) 22%, transparent); color: var(--sc-water); }
+.pill:disabled { opacity: .4; }
+input.txt, select { font: inherit; font-size: .88rem; color: inherit; background: var(--sc-soft); border: 0; border-radius: 10px; padding: 7px 10px; min-width: 0; color-scheme: light dark; }
+select { max-width: 55vw; }
+input[type=range] { width: 100%; accent-color: var(--sc-water); }
+.lbl { font-size: .78rem; color: var(--sc-muted); }
+.hint { font-size: .78rem; color: var(--sc-muted); margin: 6px 2px 2px; line-height: 1.35; }
+.ft { display: flex; justify-content: flex-end; gap: 8px; padding-top: 4px; }
+.hist { display: grid; grid-template-columns: 7.5em 6.5em minmax(0, 1fr); gap: 8px; font-size: .82rem; padding: 6px 0; border-top: 1px solid var(--sc-line); }
+.hist:first-child { border-top: 0; }
+.hist .t { color: var(--sc-muted); }
+.hist .r { font-weight: 600; text-transform: capitalize; }
+.r.skipped, .r.failed, .r.safety_close { color: var(--warning-color, #f7a23b); }
+.ver { position: absolute; right: 8px; bottom: 0; font-size: .55rem; opacity: .35; pointer-events: none; }
+.err { padding: 10px 4px; color: var(--sc-muted); font-size: .85rem; }
+.toast { position: sticky; bottom: 6px; z-index: 3; margin-top: 8px; padding: 8px 12px; border-radius: 10px; font-size: .82rem;
+  background: var(--error-color, #db4437); color: #fff; box-shadow: 0 6px 20px rgba(0,0,0,.25); }
+.ro { font-size: .78rem; color: var(--warning-color, #f7a23b); margin: 4px 2px; }
+@container (min-width: 540px) {
+  .hd { min-height: 42px; gap: 8px; }
+  .hd > ha-icon { --mdc-icon-size: 26px; }
+  .ttl { font-size: 1.25rem; }
+  .chip { height: 36px; padding: 0 14px 0 10px; border-radius: 18px; font-size: .92rem; }
+  .ib { width: 42px; height: 42px; }
+  .seg { margin: 14px 0 8px; padding: 4px; border-radius: 14px; }
+  .sg { height: 40px; border-radius: 11px; font-size: .95rem; gap: 7px; }
+  .row { padding: 10px 0; gap: 12px; }
+  .colh { gap: 12px; font-size: .75rem; }
+  .nm { font-size: 1.05rem; }
+  .cur { font-size: .84rem; }
+  .st { height: 42px; border-radius: 21px; }
+  .sb { width: 40px; height: 42px; border-radius: 21px; }
+  .sv { min-width: 60px; font-size: 1.05rem; }
+  .tm { height: 42px; border-radius: 21px; padding: 0 8px 0 12px; }
+  .tm input { font-size: 1.02rem; }
+  .day { width: 44px; height: 38px; border-radius: 19px; font-size: .9rem; }
+  .pill { height: 38px; padding: 0 16px; border-radius: 19px; font-size: .92rem; }
+  .hint, .lbl { font-size: .9rem; }
+  .hist { font-size: .92rem; }
+}
+@container (max-width: 380px) {
+  .sb { width: 24px; }
+  .sv { min-width: 38px; }
+  .colh span:nth-child(3), .row .st.max { display: none; }
+  .colh, .row { grid-template-columns: minmax(0, 1fr) auto auto; }
+}
 `;
 
-class SprinklerControlDialog extends Base {
-  constructor() {
-    super();
-    this.attachShadow({ mode: "open" });
-    this._tab = "zone";
-    this._onHub = () => this._renderLive();
-    this._expanded = new Set();
+/* The popup is attached to <body> so no transformed dashboard ancestor can trap it. */
+const POP_CSS = `
+.back { position: fixed; inset: 0; background: rgba(0,0,0,.45); animation: fade .15s ease; }
+.dlg { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); box-sizing: border-box;
+  width: min(640px, calc(100vw - 48px)); max-height: calc(100vh - 48px); overflow: auto;
+  background: var(--sc-card); color: var(--primary-text-color); border-radius: var(--ha-card-border-radius, 16px);
+  padding: clamp(12px, 3vw, 22px) clamp(14px, 3.2vw, 26px) clamp(16px, 3.2vw, 26px); box-shadow: 0 12px 40px rgba(0,0,0,.35); container-type: inline-size;
+  font-family: var(--ha-font-family-body, Roboto, sans-serif); animation: fade .18s ease; }
+@media (max-width: 600px) {
+  .dlg { top: auto; bottom: 0; left: 0; transform: none; width: 100%; max-height: 88vh; border-radius: 18px 18px 0 0;
+    padding-bottom: calc(16px + env(safe-area-inset-bottom)); animation: sheet .22s ease; }
+}
+@keyframes fade { from { opacity: 0; } }
+@keyframes sheet { from { transform: translateY(40px); opacity: 0; } }
+`;
+
+/** Renders the settings panel into `root` and wires it up. Shared by the card (full) and the popup. */
+class SettingsPanel {
+  constructor(root, host, { closable = false, title = "Sprinklers" } = {}) {
+    this.root = root;
+    this.host = host;           // element with ._hass
+    this.closable = closable;
+    this.title = title;
+    this.tab = "zones";
+    this.open = new Set();      // expanded schedules
   }
 
-  open(hass, zoneId) {
-    this._hass = hass;
-    this._zoneId = zoneId;
-  }
-
-  connectedCallback() {
-    hub.listeners.add(this._onHub);
-    this._key = (ev) => ev.key === "Escape" && this.remove();
-    window.addEventListener("keydown", this._key);
-    this._timer = setInterval(() => this._renderLive(), 1000);
-    this._render();
-  }
-
-  disconnectedCallback() {
-    hub.listeners.delete(this._onHub);
-    window.removeEventListener("keydown", this._key);
-    clearInterval(this._timer);
+  get hass() {
+    return this.host._hass;
   }
 
   get d() {
     return hub.data || {};
   }
 
-  get zone() {
-    return (this.d.zones || []).find((z) => z.id === this._zoneId) || {};
-  }
-
-  async _ws(msg) {
+  async ws(msg) {
     try {
-      this._error = null;
-      return await this._hass.callWS(msg);
+      this.error = null;
+      return await this.hass.callWS(msg);
     } catch (err) {
-      this._error = err?.message || String(err);
-      this._render();
+      this.error = err?.message || String(err);
+      this.render();
+      clearTimeout(this._errT);
+      this._errT = setTimeout(() => {
+        this.error = null;
+        this.render();
+      }, 6000);
       return null;
     }
   }
 
-  _save(kind, data) {
-    return this._ws({ type: `${DOMAIN}/save`, kind, data });
+  save(kind, data) {
+    return this.ws({ type: `${DOMAIN}/save`, kind, data });
   }
 
-  /** Only refresh the live bits (status, history) unless nothing is being edited. */
-  _renderLive() {
-    const active = this.shadowRoot.activeElement;
-    if (active && (active.tagName === "INPUT" || active.tagName === "SELECT")) {
-      this._renderStatus();
+  /** Re-render unless the user is typing in a field (then only refresh live text). */
+  tick() {
+    const a = this.root.activeElement;
+    if (a && (a.tagName === "INPUT" || a.tagName === "SELECT")) {
+      this.root.querySelectorAll("[data-live]").forEach((el) => {
+        const z = (this.d.zones || []).find((x) => x.id === el.dataset.live);
+        if (z) el.textContent = zoneStatus(this.d, z.id, this.hass?.states?.[z.entity]?.state, hub.now()).text;
+      });
       return;
     }
-    this._render();
+    this.render();
   }
 
-  _renderStatus() {
-    const el = this.shadowRoot.querySelector("#status");
-    if (!el) return;
-    const st = this._hass.states[this.zone.entity]?.state;
-    el.textContent = zoneStatus(this.d, this._zoneId, st, hub.now()).text;
-  }
-
-  _render() {
+  html() {
     const d = this.d;
-    const z = this.zone;
+    if (!d.zones) {
+      return `<div class="err">${hub.error ? `Sprinkler Control is not set up: <code>${esc(hub.error)}</code>` : "Loading…"}</div>`;
+    }
     const admin = !!d.admin;
-    const tabs = [["zone", "Zone"], ["schedules", "Schedules"], ["rules", "Rain & rules"], ["history", "History"]];
-    const scroll = this.shadowRoot.querySelector("main")?.scrollTop || 0;
-    this.shadowRoot.innerHTML = `<style>${DLG_CSS}</style>
-      <div class="scrim"></div>
-      <div class="panel" role="dialog" aria-modal="true">
-        <header><ha-icon icon="${z.icon || "mdi:sprinkler-variant"}"></ha-icon><h2>${esc(z.name || "Sprinkler")}</h2>
-          <button class="x" id="close" aria-label="Close"><ha-icon icon="mdi:close"></ha-icon></button></header>
-        <nav>${tabs.map(([k, l]) => `<button data-tab="${k}" class="${this._tab === k ? "on" : ""}">${l}</button>`).join("")}</nav>
-        <main>
-          ${this._error ? `<div class="err">${esc(this._error)}</div>` : ""}
-          ${admin ? "" : `<div class="ro">Only an administrator can change settings.</div>`}
-          ${this[`_tab_${this._tab}`](d, z, admin)}
-          <div class="ver">Sprinkler Control ${esc(d.version || VERSION)}</div>
-        </main>
-      </div>`;
-    this.shadowRoot.querySelector("main").scrollTop = scroll;
-    this.shadowRoot.querySelector(".scrim").onclick = () => this.remove();
-    this.shadowRoot.querySelector("#close").onclick = () => this.remove();
-    this.shadowRoot.querySelectorAll("nav button").forEach((b) => (b.onclick = () => {
-      this._tab = b.dataset.tab;
-      this._render();
-    }));
-    this._bind(admin);
-    this._renderStatus();
-  }
-
-  /* ---------------- Zone tab ---------------- */
-  _tab_zone(d, z, admin) {
-    const running = d.state?.current?.zone === z.id || (d.state?.queue || []).some((q) => q.zone === z.id);
-    const quick = [5, 10, 15, 20, 30].filter((m) => m <= (z.max_minutes || 30));
+    const sys = systemStatus(d, hub.now());
+    const tabs = [["zones", "mdi:sprinkler-variant", "Zones"], ["schedules", "mdi:calendar-clock", "Schedules"],
+      ["rules", "mdi:weather-pouring", "Rain & rules"], ["history", "mdi:history", "History"]];
     return `
-      <div class="box"><div class="row"><div class="lbl">Status</div><div id="status"></div></div>
-        <div class="row"><div class="lbl">Run now</div>
-          <div class="chips">${quick.map((m) => `<button class="chip" data-run="${m}">${m} min</button>`).join("")}</div></div>
-        ${running ? `<button class="btn red" id="stop">Stop</button>` : ""}
-      </div>
-      <div class="row"><label>Name</label><input type="text" id="zname" value="${esc(z.name || "")}" ${admin ? "" : "disabled"}></div>
-      <div class="row"><label>Tap waters for</label>${stepper("zmin", z.minutes, "min", admin)}</div>
-      <div class="row"><label>Never longer than</label>${stepper("zmax", z.max_minutes, "min", admin)}</div>
-      <div class="hint">Safety limit: this zone is closed after this time, also when it was opened somewhere else.</div>
-      <div class="row"><label>Valve</label><span class="sum">${esc(z.entity || "")}</span></div>`;
+      <div class="hd"><ha-icon icon="mdi:sprinkler-variant"></ha-icon><div class="ttl">${esc(this.title)}</div>
+        <span class="chip ${sys.on ? "on" : ""}"><ha-icon icon="${sys.on ? "mdi:water" : "mdi:clock-outline"}"></ha-icon><span>${esc(sys.text)}</span></span>
+        ${d.state?.current || (d.state?.queue || []).length ? `<button class="ib stop" data-stopall title="Stop all"><ha-icon icon="mdi:stop"></ha-icon></button>` : ""}
+        ${this.closable ? `<button class="ib x" data-close title="Close"><ha-icon icon="mdi:close"></ha-icon></button>` : ""}</div>
+      <div class="seg">${tabs.map(([k, i, l]) => `<button class="sg ${this.tab === k ? "on" : ""}" data-tab="${k}"><ha-icon icon="${i}"></ha-icon><span>${l}</span></button>`).join("")}</div>
+      ${admin ? "" : `<div class="ro">Only an administrator can change settings.</div>`}
+      <div class="body">${this[`t_${this.tab}`](d, admin)}</div>
+      ${this.error ? `<div class="toast">${esc(this.error)}</div>` : ""}`;
   }
 
-  /* ---------------- Schedules tab ---------------- */
-  _tab_schedules(d, z, admin) {
+  t_zones(d, admin) {
+    if (!d.zones.length) return `<div class="hint">No zones yet. Add your valves under Settings → Devices & services → Sprinkler Control → Configure → Zones.</div>`;
+    const rows = d.zones.map((z) => {
+      const s = zoneStatus(d, z.id, this.hass?.states?.[z.entity]?.state, hub.now());
+      const busy = s.kind === "running" || s.kind === "queued" || s.kind === "external";
+      return `<div class="row">
+        <div class="rn"><div class="nm"><ha-icon icon="${esc(z.icon || "mdi:sprinkler-variant")}"></ha-icon>${esc(z.name)}</div>
+          <div class="cur ${s.kind === "running" ? "on" : ""}" data-live="${z.id}">${esc(s.text)}</div></div>
+        ${stepper(`zmin:${z.id}`, z.minutes, "min", admin, "")}
+        ${stepper(`zmax:${z.id}`, z.max_minutes, "min", admin, "max")}
+        <button class="ib ${busy ? "stop" : "run"}" data-zrun="${z.id}" ${s.kind === "unavailable" ? "disabled" : ""} title="${busy ? "Stop" : "Water now"}">
+          <ha-icon icon="${busy ? "mdi:stop" : "mdi:play"}"></ha-icon></button></div>`;
+    });
+    return `<div class="colh"><span></span><span>Tap waters</span><span>Max</span><span></span></div>${rows.join("")}
+      <div class="hint">"Max" is a safety limit: a zone is closed after this time, also when it was opened somewhere else. Zones always water one at a time.</div>`;
+  }
+
+  t_schedules(d, admin) {
     const s = d.settings || {};
-    const progs = d.programs || [];
+    const dis = admin ? "" : "disabled";
+    const progs = (d.programs || []).map((p) => this.program(p, d, admin)).join("");
     return `
-      <div class="box"><div class="row"><label>Seasonal adjustment</label><b id="seasonalv">${s.seasonal ?? 100}%</b></div>
-        <input type="range" id="seasonal" min="0" max="200" step="5" value="${s.seasonal ?? 100}" ${admin ? "" : "disabled"}>
-        <div class="hint" style="margin-top:0">Scales every scheduled duration (e.g. 60% in spring, 120% in a heat wave).</div></div>
-      ${progs.map((p) => this._program(p, d, admin)).join("") || `<div class="sum">No schedules yet.</div>`}
-      ${admin ? `<button class="btn ghost" id="addprog">+ New schedule with this zone</button>` : ""}`;
+      <div class="row two"><div class="rn"><div class="nm">Seasonal adjustment</div><div class="cur">Scales every scheduled duration</div></div>
+        <b data-seasonalv>${s.seasonal ?? 100}%</b></div>
+      <input type="range" data-seasonal min="0" max="200" step="5" value="${s.seasonal ?? 100}" ${dis}>
+      ${progs || `<div class="hint">No schedules yet.</div>`}
+      ${admin ? `<div class="ft"><button class="pill pri" data-addprog ${d.zones.length ? "" : "disabled"}><ha-icon icon="mdi:plus"></ha-icon>New schedule</button></div>` : ""}`;
   }
 
-  _program(p, d, admin) {
-    const open = this._expanded.has(p.id);
+  program(p, d, admin) {
+    const open = this.open.has(p.id);
     const next = d.state?.next?.[p.id];
     const desc = d.state?.describe?.[p.id] || "";
     const total = (p.zones || []).reduce((a, s) => a + Number(s.minutes || 0), 0);
     const dis = admin ? "" : "disabled";
-    const head = `<div class="row"><input type="checkbox" class="toggle" data-pen="${p.id}" ${p.enabled ? "checked" : ""} ${dis}>
-        <h3 data-pexp="${p.id}" style="cursor:pointer">${esc(p.name)}</h3>
-        <button class="x" data-pexp="${p.id}" aria-label="Edit"><ha-icon icon="mdi:${open ? "chevron-up" : "chevron-down"}"></ha-icon></button></div>
-      <div class="sum">${esc(desc)} · ${total} min${next ? ` · next ${esc(fmtNext(next))}` : ""}</div>`;
-    if (!open) return `<div class="box ${p.enabled ? "" : "off"}">${head}</div>`;
+    const head = `<div class="ph">
+        <button class="ck ${p.enabled ? "on" : ""}" data-pen="${p.id}" ${dis} title="${p.enabled ? "Waters automatically" : "Paused"}">
+          <ha-icon icon="${p.enabled ? "mdi:checkbox-marked-circle" : "mdi:checkbox-blank-circle-outline"}"></ha-icon></button>
+        <div class="rn"><div class="nm">${esc(p.name)}</div>
+          <div class="cur">${esc(desc)} · ${total} min${p.enabled && next ? ` · next ${esc(fmtNext(next))}` : p.enabled ? "" : " · paused"}</div></div>
+        <button class="ib run" data-prun="${p.id}" title="Run now"><ha-icon icon="mdi:play"></ha-icon></button>
+        <button class="ib x" data-pexp="${p.id}" title="${open ? "Close" : "Edit"}"><ha-icon icon="mdi:${open ? "chevron-up" : "pencil"}"></ha-icon></button></div>`;
+    if (!open) return `<div class="prog">${head}</div>`;
     const interval = Number(p.interval_days || 0);
     const steps = Object.fromEntries((p.zones || []).map((s) => [s.zone, s.minutes]));
-    return `<div class="box ${p.enabled ? "" : "off"}">${head}
-      <div class="row"><label>Name</label><input type="text" data-pname="${p.id}" value="${esc(p.name)}" ${dis}></div>
-      <div class="row"><label>Repeat</label><select data-pmode="${p.id}" ${dis}>
+    return `<div class="prog">${head}
+      <div class="row two"><span class="lbl">Name</span><input class="txt" data-pname="${p.id}" value="${esc(p.name)}" ${dis}></div>
+      <div class="row two"><span class="lbl">Repeat</span><select data-pmode="${p.id}" ${dis}>
           <option value="0" ${interval ? "" : "selected"}>On these days</option>
           ${[1, 2, 3, 4, 5, 7].map((n) => `<option value="${n}" ${interval === n ? "selected" : ""}>${n === 1 ? "Every day" : `Every ${n} days`}</option>`).join("")}
         </select></div>
-      ${interval ? "" : `<div class="chips">${DAYS.map((dn, i) => `<button class="chip day ${(p.days || []).includes(i) ? "on" : ""}" data-pday="${p.id}:${i}" ${dis}>${dn}</button>`).join("")}</div>`}
-      <div class="row"><label>Start times</label><div class="chips">
-        ${(p.starts || []).map((t, i) => `<input type="time" data-pstart="${p.id}:${i}" value="${t}" ${dis}>`).join("")}
-        ${admin && (p.starts || []).length < 6 ? `<button class="chip" data-paddstart="${p.id}">+</button>` : ""}</div></div>
-      <div class="lbl">Zones (minutes; empty = not in this schedule)</div>
-      ${(d.zones || []).map((zz) => `<div class="zl"><span class="n">${esc(zz.name)}</span>
-          <input type="number" min="0" max="${zz.max_minutes || 240}" placeholder="–" data-pzone="${p.id}:${zz.id}" value="${steps[zz.id] ?? ""}" ${dis}> min</div>`).join("")}
-      <div class="row"><button class="btn blue" data-prun="${p.id}">Run now</button>
-        ${admin ? `<button class="btn ghost" data-pdel="${p.id}">Delete</button>` : ""}</div>
+      ${interval ? "" : `<div class="wrap">${DAYS.map((dn, i) => `<button class="day ${(p.days || []).includes(i) ? "on" : ""}" data-pday="${p.id}:${i}" ${dis}>${dn}</button>`).join("")}</div>`}
+      <div class="wrap"><span class="lbl">Starts</span>
+        ${(p.starts || []).map((t, i) => `<span class="tm"><ha-icon icon="mdi:clock-outline"></ha-icon><input type="time" data-pstart="${p.id}:${i}" value="${t}" ${dis}>
+          ${admin && (p.starts || []).length > 1 ? `<button class="del" data-pdelstart="${p.id}:${i}" title="Remove"><ha-icon icon="mdi:close"></ha-icon></button>` : ""}</span>`).join("")}
+        ${admin && (p.starts || []).length < 6 ? `<button class="pill" data-paddstart="${p.id}"><ha-icon icon="mdi:plus"></ha-icon>Time</button>` : ""}</div>
+      <div class="lbl">Zones (0 = not in this schedule; they run in this order)</div>
+      ${(d.zones || []).map((z) => `<div class="row two"><div class="nm"><ha-icon icon="${esc(z.icon || "mdi:sprinkler-variant")}"></ha-icon>${esc(z.name)}</div>
+          ${stepper(`pz:${p.id}:${z.id}`, steps[z.id] ?? 0, "min", admin, (steps[z.id] ?? 0) > 0 ? "" : "off")}</div>`).join("")}
+      ${admin ? `<div class="ft"><button class="pill" data-pdel="${p.id}"><ha-icon icon="mdi:delete-outline"></ha-icon>Delete</button></div>` : ""}
     </div>`;
   }
 
-  /* ---------------- Rules tab ---------------- */
-  _tab_rules(d, z, admin) {
+  t_rules(d, admin) {
     const s = d.settings || {};
     const o = d.options || {};
     const dis = admin ? "" : "disabled";
-    const delayed = s.rain_delay_until && new Date(s.rain_delay_until) > new Date();
+    const delayed = s.rain_delay_until && new Date(s.rain_delay_until) > new Date(hub.now() * 1000);
     const opt = (list, val, none) => `<option value="">${none}</option>` +
-      (list || []).map((x) => `<option value="${esc(x.id)}" ${x.id === val ? "selected" : ""}>${esc(x.name)}</option>`).join("");
+      (list || []).map((x) => `<option value="${esc(x.id)}" ${x.id === val ? "selected" : ""}>${esc(x.name)}</option>`).join("") +
+      (val && !(list || []).some((x) => x.id === val) ? `<option value="${esc(val)}" selected>${esc(val)}</option>` : "");
     return `
-      <div class="box"><div class="row"><h3>Rain delay</h3><span class="sum">${delayed ? `until ${esc(fmtNext(s.rain_delay_until))}` : "off"}</span></div>
-        <div class="chips">${[24, 48, 72, 168].map((h) => `<button class="chip" data-delay="${h}" ${dis}>${h < 168 ? `${h} h` : "1 week"}</button>`).join("")}
-          ${delayed ? `<button class="chip" data-delay="0" ${dis}>Clear</button>` : ""}</div></div>
-      <div class="box"><h3>Skip when it rains</h3>
-        <div class="row"><label>Weather forecast</label><select data-set="weather" ${dis}>${opt(o.weather, s.weather, "Not used")}</select></div>
-        <div class="row"><label>Skip at chance of rain ≥</label>${stepper("rainprob", s.rain_probability, "%", admin)}</div>
-        <div class="row"><label>Rain sensor</label><select data-set="rain_sensor" ${dis}>${opt(o.rain_sensor, s.rain_sensor, "None")}</select></div></div>
-      <div class="box"><h3>Skip when it is cold</h3>
-        <div class="row"><label>Outdoor temperature</label><select data-set="temp_sensor" ${dis}>${opt(o.temp_sensor, s.temp_sensor, s.weather ? "From the weather forecast" : "None")}</select></div>
-        <div class="row"><label>Skip at or below</label>${stepper("freeze", s.freeze_temp === "" ? null : s.freeze_temp, "°", admin)}</div></div>
-      <div class="box"><h3>Notifications</h3><div class="hint" style="margin-top:0">Scheduled starts, skips and safety closes.</div>
-        <div class="chips">${(o.notify || []).map((n) => `<button class="chip ${(s.notify || []).includes(n.id) ? "on" : ""}" data-notify="${esc(n.id)}" ${dis}>${esc(n.name)}</button>`).join("") || `<span class="sum">No Companion app phones found.</span>`}</div></div>
-      <div class="row"><label>Pause between zones</label>${stepper("gap", s.gap_seconds, "s", admin)}</div>`;
+      <div class="row two"><div class="rn"><div class="nm"><ha-icon icon="mdi:umbrella-outline"></ha-icon>Rain delay</div>
+          <div class="cur ${delayed ? "on" : ""}">${delayed ? `No watering until ${esc(fmtNext(s.rain_delay_until))}` : "Off"}</div></div>
+        <div class="wrap">${[24, 48, 72].map((h) => `<button class="pill" data-delay="${h}" ${dis}>${h} h</button>`).join("")}
+          ${delayed ? `<button class="pill on" data-delay="0" ${dis}>Clear</button>` : ""}</div></div>
+      <div class="row two"><span class="lbl">Weather forecast</span><select data-set="weather" ${dis}>${opt(o.weather, s.weather, "Not used")}</select></div>
+      <div class="row two"><span class="lbl">Skip at chance of rain ≥</span>${stepper("rainprob", s.rain_probability, "%", admin, "")}</div>
+      <div class="row two"><span class="lbl">Rain sensor</span><select data-set="rain_sensor" ${dis}>${opt(o.rain_sensor, s.rain_sensor, "None")}</select></div>
+      <div class="row two"><span class="lbl">Outdoor temperature</span><select data-set="temp_sensor" ${dis}>${opt(o.temp_sensor, s.temp_sensor, s.weather ? "From the forecast" : "None")}</select></div>
+      <div class="row two"><span class="lbl">Skip at or below</span>${stepper("freeze", s.freeze_temp === "" ? null : s.freeze_temp, "°", admin, "")}</div>
+      <div class="row two"><span class="lbl">Pause between zones</span>${stepper("gap", s.gap_seconds, "s", admin, "")}</div>
+      <div class="lbl" style="margin-top:8px">Notify (scheduled starts, skips, safety closes)</div>
+      <div class="wrap" style="margin-top:6px">${(o.notify || []).map((n) => `<button class="pill ${(s.notify || []).includes(n.id) ? "on" : ""}" data-notify="${esc(n.id)}" ${dis}>
+        <ha-icon icon="mdi:cellphone"></ha-icon>${esc(n.name)}</button>`).join("") || `<span class="hint">No Companion app phones found.</span>`}</div>`;
   }
 
-  /* ---------------- History tab ---------------- */
-  _tab_history(d) {
+  t_history(d) {
     const zones = Object.fromEntries((d.zones || []).map((z) => [z.id, z.name]));
     const progs = Object.fromEntries((d.programs || []).map((p) => [p.id, p.name]));
     const rows = (d.state?.history || []).map((h) => {
       const t = new Date(h.time);
       const what = [h.program && progs[h.program], h.zone && zones[h.zone]].filter(Boolean).join(" · ");
       return `<div class="hist"><span class="t">${esc(t.toLocaleDateString([], { month: "short", day: "numeric" }))} ${esc(t.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }))}</span>
-        <span class="r ${esc(h.result)}">${esc(String(h.result).replace("_", " "))}</span><span>${esc(what)}${h.note ? ` <span class="sum">(${esc(h.note)})</span>` : ""}</span></div>`;
+        <span class="r ${esc(h.result)}">${esc(String(h.result).replace("_", " "))}</span><span>${esc(what)}${h.note ? ` <span class="lbl">(${esc(h.note)})</span>` : ""}</span></div>`;
     });
-    return rows.join("") || `<div class="sum">Nothing has run yet.</div>`;
+    return rows.join("") || `<div class="hint">Nothing has run yet.</div>`;
   }
 
-  /* ---------------- events ---------------- */
-  _bind(admin) {
-    const $$ = (sel) => this.shadowRoot.querySelectorAll(sel);
-    const prog = (id) => (this.d.programs || []).find((p) => p.id === id);
-    $$("[data-run]").forEach((b) => (b.onclick = () => this._ws({ type: `${DOMAIN}/run`, zone: this._zoneId, minutes: Number(b.dataset.run) })));
-    const stop = this.shadowRoot.querySelector("#stop");
-    if (stop) stop.onclick = () => this._ws({ type: `${DOMAIN}/stop`, zone: this._zoneId });
-    $$("[data-prun]").forEach((b) => (b.onclick = () => this._ws({ type: `${DOMAIN}/run`, program: b.dataset.prun })));
+  render() {
+    const body = this.root.querySelector("[data-panel]");
+    if (!body) return;
+    const scroller = this.root.querySelector(".dlg");
+    const top = scroller?.scrollTop;
+    body.innerHTML = this.html();
+    if (scroller) scroller.scrollTop = top;
+    this.bind();
+  }
+
+  bind() {
+    const $$ = (sel) => this.root.querySelectorAll(sel);
+    const d = this.d;
+    const prog = (id) => (d.programs || []).find((p) => p.id === id);
+    const zone = (id) => (d.zones || []).find((z) => z.id === id);
+    $$("[data-tab]").forEach((b) => (b.onclick = () => {
+      this.tab = b.dataset.tab;
+      this.render();
+    }));
+    $$("[data-close]").forEach((b) => (b.onclick = () => this.host._closePopup?.()));
+    $$("[data-stopall]").forEach((b) => (b.onclick = () => this.ws({ type: `${DOMAIN}/stop` })));
+    $$("[data-zrun]").forEach((b) => (b.onclick = () => {
+      const z = zone(b.dataset.zrun);
+      const s = zoneStatus(d, z.id, this.hass?.states?.[z.entity]?.state, hub.now());
+      const busy = s.kind === "running" || s.kind === "queued" || s.kind === "external";
+      this.ws({ type: `${DOMAIN}/${busy ? "stop" : "run"}`, zone: z.id });
+    }));
+    $$("[data-prun]").forEach((b) => (b.onclick = () => this.ws({ type: `${DOMAIN}/run`, program: b.dataset.prun })));
     $$("[data-pexp]").forEach((b) => (b.onclick = () => {
       const id = b.dataset.pexp;
-      this._expanded.has(id) ? this._expanded.delete(id) : this._expanded.add(id);
-      this._render();
+      this.open.has(id) ? this.open.delete(id) : this.open.add(id);
+      this.render();
     }));
-    if (!admin) return;
-    const z = this.zone;
-    const name = this.shadowRoot.querySelector("#zname");
-    if (name) name.onchange = () => this._save("zone", { id: z.id, name: name.value });
-    bindStepper(this.shadowRoot, "zmin", 1, (v) => this._save("zone", { id: z.id, minutes: Math.max(1, v) }));
-    bindStepper(this.shadowRoot, "zmax", 5, (v) => this._save("zone", { id: z.id, max_minutes: Math.max(1, v) }));
-    const seasonal = this.shadowRoot.querySelector("#seasonal");
+    if (!d.admin) return;
+    // steppers
+    $$("[data-step]").forEach((b) => (b.onclick = () => {
+      const [key, dir] = b.dataset.step.split("|");
+      const el = this.root.querySelector(`[data-val="${key}"]`);
+      const parts = key.split(":");
+      const raw = el.dataset.raw === "" ? null : Number(el.dataset.raw);
+      const step = { zmin: 1, zmax: 5, pz: 1, rainprob: 5, freeze: 1, gap: 5 }[parts[0]] || 1;
+      const v = (raw ?? (parts[0] === "freeze" ? 40 : 0)) + step * Number(dir);
+      if (parts[0] === "zmin") this.save("zone", { id: parts[1], minutes: Math.max(1, v) });
+      else if (parts[0] === "zmax") this.save("zone", { id: parts[1], max_minutes: Math.max(1, v) });
+      else if (parts[0] === "pz") {
+        const p = prog(parts[1]);
+        const order = (d.zones || []).map((z) => z.id);
+        const steps = (p.zones || []).filter((s) => s.zone !== parts[2]);
+        const z = zone(parts[2]);
+        const mins = Math.min(Math.max(0, v), z?.max_minutes || 240);
+        if (mins > 0) steps.push({ zone: parts[2], minutes: mins });
+        steps.sort((a, b) => order.indexOf(a.zone) - order.indexOf(b.zone));
+        this.save("program", { id: p.id, zones: steps });
+      } else if (parts[0] === "rainprob") this.save("settings", { rain_probability: Math.min(100, Math.max(0, v)) });
+      else if (parts[0] === "freeze") this.save("settings", { freeze_temp: v });
+      else if (parts[0] === "gap") this.save("settings", { gap_seconds: Math.max(0, v) });
+    }));
+    const seasonal = this.root.querySelector("[data-seasonal]");
     if (seasonal) {
-      seasonal.oninput = () => (this.shadowRoot.querySelector("#seasonalv").textContent = `${seasonal.value}%`);
-      seasonal.onchange = () => this._save("settings", { seasonal: Number(seasonal.value) });
+      seasonal.oninput = () => (this.root.querySelector("[data-seasonalv]").textContent = `${seasonal.value}%`);
+      seasonal.onchange = () => this.save("settings", { seasonal: Number(seasonal.value) });
     }
-    const add = this.shadowRoot.querySelector("#addprog");
-    if (add) add.onclick = async () => {
-      const p = await this._save("program", { name: `${z.name} schedule`, zones: [{ zone: z.id, minutes: z.minutes || 10 }] });
-      if (p) this._expanded.add(p.id);
-    };
-    $$("[data-pen]").forEach((t) => (t.onchange = () => this._save("program", { id: t.dataset.pen, enabled: t.checked })));
-    $$("[data-pname]").forEach((i) => (i.onchange = () => this._save("program", { id: i.dataset.pname, name: i.value })));
-    $$("[data-pmode]").forEach((s) => (s.onchange = () => this._save("program", { id: s.dataset.pmode, interval_days: Number(s.value) })));
+    $$("[data-addprog]").forEach((b) => (b.onclick = async () => {
+      const p = await this.save("program", { name: "Lawn", zones: (d.zones || []).map((z) => ({ zone: z.id, minutes: z.minutes || 10 })) });
+      if (p) {
+        this.open.add(p.id);
+        this.render();
+      }
+    }));
+    $$("[data-pen]").forEach((b) => (b.onclick = () => this.save("program", { id: b.dataset.pen, enabled: !prog(b.dataset.pen).enabled })));
+    $$("[data-pname]").forEach((i) => (i.onchange = () => this.save("program", { id: i.dataset.pname, name: i.value })));
+    $$("[data-pmode]").forEach((s) => (s.onchange = () => this.save("program", { id: s.dataset.pmode, interval_days: Number(s.value) })));
     $$("[data-pday]").forEach((b) => (b.onclick = () => {
       const [id, day] = b.dataset.pday.split(":");
       const days = new Set(prog(id).days || []);
       days.has(+day) ? days.delete(+day) : days.add(+day);
-      this._save("program", { id, days: [...days] });
+      this.save("program", { id, days: [...days] });
     }));
     $$("[data-pstart]").forEach((i) => (i.onchange = () => {
       const [id, idx] = i.dataset.pstart.split(":");
       const starts = [...(prog(id).starts || [])];
       if (i.value) starts[+idx] = i.value;
-      else starts.splice(+idx, 1);
-      this._save("program", { id, starts });
+      this.save("program", { id, starts });
+    }));
+    $$("[data-pdelstart]").forEach((b) => (b.onclick = () => {
+      const [id, idx] = b.dataset.pdelstart.split(":");
+      const starts = [...(prog(id).starts || [])];
+      starts.splice(+idx, 1);
+      this.save("program", { id, starts });
     }));
     $$("[data-paddstart]").forEach((b) => (b.onclick = () => {
       const p = prog(b.dataset.paddstart);
-      this._save("program", { id: p.id, starts: [...(p.starts || []), "19:00"] });
-    }));
-    $$("[data-pzone]").forEach((i) => (i.onchange = () => {
-      const [id, zid] = i.dataset.pzone.split(":");
-      const steps = (prog(id).zones || []).filter((s) => s.zone !== zid);
-      const v = Number(i.value);
-      const all = (this.d.zones || []).map((zz) => zz.id);
-      if (i.value !== "" && v > 0) steps.push({ zone: zid, minutes: v });
-      steps.sort((a, b) => all.indexOf(a.zone) - all.indexOf(b.zone));
-      this._save("program", { id, zones: steps });
+      this.save("program", { id: p.id, starts: [...(p.starts || []), "19:00"] });
     }));
     $$("[data-pdel]").forEach((b) => (b.onclick = () => {
       if (confirm(`Delete the schedule "${prog(b.dataset.pdel).name}"?`)) {
-        this._ws({ type: `${DOMAIN}/delete`, kind: "program", item: b.dataset.pdel });
+        this.open.delete(b.dataset.pdel);
+        this.ws({ type: `${DOMAIN}/delete`, kind: "program", item: b.dataset.pdel });
       }
     }));
-    $$("[data-delay]").forEach((b) => (b.onclick = () => this._save("rain_delay", { hours: Number(b.dataset.delay) })));
-    $$("[data-set]").forEach((s) => (s.onchange = () => this._save("settings", { [s.dataset.set]: s.value })));
-    bindStepper(this.shadowRoot, "rainprob", 5, (v) => this._save("settings", { rain_probability: Math.min(100, Math.max(0, v)) }));
-    bindStepper(this.shadowRoot, "freeze", 1, (v) => this._save("settings", { freeze_temp: v }), 40);
-    bindStepper(this.shadowRoot, "gap", 5, (v) => this._save("settings", { gap_seconds: Math.max(0, v) }));
+    $$("[data-delay]").forEach((b) => (b.onclick = () => this.save("rain_delay", { hours: Number(b.dataset.delay) })));
+    $$("[data-set]").forEach((s) => (s.onchange = () => this.save("settings", { [s.dataset.set]: s.value })));
     $$("[data-notify]").forEach((b) => (b.onclick = () => {
-      const cur = new Set(this.d.settings?.notify || []);
+      const cur = new Set(d.settings?.notify || []);
       cur.has(b.dataset.notify) ? cur.delete(b.dataset.notify) : cur.add(b.dataset.notify);
-      this._save("settings", { notify: [...cur] });
+      this.save("settings", { notify: [...cur] });
     }));
   }
 }
 
-function stepper(id, value, unit, enabled) {
+function stepper(key, value, unit, enabled, cls) {
   const dis = enabled ? "" : "disabled";
-  const v = value == null || value === "" ? "off" : `${Number(value)} ${unit}`;
-  return `<span class="step"><button data-step="${id}:-1" ${dis}>−</button><span data-val="${id}" data-raw="${value ?? ""}">${v}</span><button data-step="${id}:1" ${dis}>+</button></span>`;
+  const v = value == null || value === "" ? "off" : `${Number(value)}${unit === "°" || unit === "%" ? "" : " "}${unit}`;
+  return `<span class="st ${cls}"><button class="sb" data-step="${key}|-1" ${dis} title="Less"><ha-icon icon="mdi:minus"></ha-icon></button>
+    <span class="sv" data-val="${key}" data-raw="${value ?? ""}">${esc(v)}</span>
+    <button class="sb" data-step="${key}|1" ${dis} title="More"><ha-icon icon="mdi:plus"></ha-icon></button></span>`;
 }
 
-function bindStepper(root, id, step, save, start = 0) {
-  root.querySelectorAll(`[data-step^="${id}:"]`).forEach((b) => (b.onclick = () => {
-    const el = root.querySelector(`[data-val="${id}"]`);
-    const raw = el.dataset.raw === "" ? start : Number(el.dataset.raw);
-    save(raw + step * Number(b.dataset.step.split(":")[1]));
-  }));
-}
+class SprinklerControlSettingsCard extends Base {
+  constructor() {
+    super();
+    this.attachShadow({ mode: "open" });
+    this._onHub = () => this._refresh();
+  }
 
-function esc(s) {
-  return String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+  static getStubConfig() {
+    return { display: "tile" };
+  }
+
+  static getConfigElement() {
+    return document.createElement("sprinkler-control-settings-card-editor");
+  }
+
+  setConfig(config) {
+    this._config = { display: "tile", title: "Sprinklers", ...(config || {}) };
+    this._built = false;
+    this._render();
+  }
+
+  getCardSize() {
+    return this._config?.display === "full" ? 8 : 1;
+  }
+
+  getGridOptions() {
+    if (this._config?.display === "full") return { columns: 12, min_columns: 6, rows: "auto" };
+    return { columns: 6, min_columns: 4, rows: 1 };
+  }
+
+  set hass(hass) {
+    this._hass = hass;
+    hub.connect(hass);
+    if (!this._built) this._render();
+  }
+
+  connectedCallback() {
+    hub.listeners.add(this._onHub);
+    this._timer = setInterval(() => this._refresh(), 1000);
+    this._render();
+  }
+
+  disconnectedCallback() {
+    hub.listeners.delete(this._onHub);
+    clearInterval(this._timer);
+    this._closePopup();
+  }
+
+  _refresh() {
+    if (this._config?.display === "full") this._panel?.tick();
+    else this._renderTile();
+    this._popPanel?.tick();
+  }
+
+  _render() {
+    if (!this._config) return;
+    const full = this._config.display === "full";
+    const ver = `<div class="ver">${VERSION}</div>`;
+    if (full) {
+      this.shadowRoot.innerHTML = `<style>${SET_CSS}</style><ha-card class="full"><div data-panel></div>${ver}</ha-card>`;
+      this._panel = new SettingsPanel(this.shadowRoot, this, { title: this._config.title });
+      this._panel.render();
+    } else {
+      this.shadowRoot.innerHTML = `<style>${SET_CSS}</style><ha-card><button class="tile" data-open>
+        <span class="ti"><ha-icon icon="mdi:sprinkler-variant"></ha-icon></span>
+        <span class="tx"><span class="tn"></span><span class="tsub"></span></span>
+        <ha-icon class="chev" icon="mdi:chevron-right"></ha-icon></button>${ver}</ha-card>`;
+      this.shadowRoot.querySelector("[data-open]").onclick = () => this._openPopup();
+      this._renderTile();
+    }
+    this._built = true;
+  }
+
+  _renderTile() {
+    const tn = this.shadowRoot.querySelector(".tn");
+    if (!tn) return;
+    tn.textContent = this._config.title;
+    const sub = this.shadowRoot.querySelector(".tsub");
+    const ti = this.shadowRoot.querySelector(".ti");
+    if (!hub.data) {
+      sub.textContent = hub.error ? "Integration not set up" : "Loading…";
+      return;
+    }
+    const s = systemStatus(hub.data, hub.now());
+    sub.textContent = s.text;
+    sub.classList.toggle("on", s.on);
+    ti.classList.toggle("on", s.on);
+  }
+
+  _openPopup() {
+    if (this._pop) return;
+    const pop = document.createElement("div");
+    pop.attachShadow({ mode: "open" });
+    pop.shadowRoot.innerHTML = `<style>${SET_CSS}${POP_CSS}</style><div class="back"></div>
+      <div class="dlg" role="dialog" aria-modal="true" aria-label="${esc(this._config.title)}"><div data-panel></div></div>`;
+    pop.shadowRoot.querySelector(".back").onclick = () => this._closePopup();
+    this._key = (ev) => ev.key === "Escape" && this._closePopup();
+    window.addEventListener("keydown", this._key);
+    document.body.appendChild(pop);
+    this._pop = pop;
+    this._popPanel = new SettingsPanel(pop.shadowRoot, this, { closable: true, title: this._config.title });
+    this._popPanel.render();
+  }
+
+  _closePopup() {
+    if (!this._pop) return;
+    window.removeEventListener("keydown", this._key);
+    this._pop.remove();
+    this._pop = null;
+    this._popPanel = null;
+  }
 }
 
 /* ------------------------------------------------------------------ */
-/* Visual editor                                                       */
+/* Visual editors                                                      */
 /* ------------------------------------------------------------------ */
 
-class SprinklerControlCardEditor extends Base {
+class FormEditor extends Base {
   setConfig(config) {
     this._config = config;
     this._render();
@@ -697,7 +860,7 @@ class SprinklerControlCardEditor extends Base {
     if (!this._hass || !this._config) return;
     if (!this._form) {
       this._form = document.createElement("ha-form");
-      this._form.computeLabel = (s) => ({ entity: "Valve", name: "Name (optional)", icon: "Icon (optional)" })[s.name];
+      this._form.computeLabel = (s) => this.constructor.labels[s.name];
       this._form.addEventListener("value-changed", (ev) => {
         this.dispatchEvent(new CustomEvent("config-changed", { detail: { config: ev.detail.value }, bubbles: true, composed: true }));
       });
@@ -705,26 +868,41 @@ class SprinklerControlCardEditor extends Base {
     }
     this._form.hass = this._hass;
     this._form.data = this._config;
-    this._form.schema = [
-      { name: "entity", required: true, selector: { entity: { domain: ["valve", "switch"] } } },
-      { name: "name", selector: { text: {} } },
-      { name: "icon", selector: { icon: {} } },
-    ];
+    this._form.schema = this.constructor.schema;
   }
 }
 
+class SprinklerControlCardEditor extends FormEditor {
+  static labels = { entity: "Valve", name: "Name (optional)", icon: "Icon (optional)" };
+  static schema = [
+    { name: "entity", required: true, selector: { entity: { domain: ["valve", "switch"] } } },
+    { name: "name", selector: { text: {} } },
+    { name: "icon", selector: { icon: {} } },
+  ];
+}
+
+class SprinklerControlSettingsCardEditor extends FormEditor {
+  static labels = { display: "Display", title: "Title" };
+  static schema = [
+    { name: "display", selector: { select: { mode: "dropdown", options: [
+      { value: "tile", label: "Button that opens the settings" },
+      { value: "full", label: "Everything in the card" }] } } },
+    { name: "title", selector: { text: {} } },
+  ];
+}
+
 if (typeof customElements !== "undefined") {
-  if (!customElements.get("sprinkler-control-card")) customElements.define("sprinkler-control-card", SprinklerControlCard);
-  if (!customElements.get("sprinkler-control-dialog")) customElements.define("sprinkler-control-dialog", SprinklerControlDialog);
-  if (!customElements.get("sprinkler-control-card-editor")) customElements.define("sprinkler-control-card-editor", SprinklerControlCardEditor);
+  const define = (n, c) => customElements.get(n) || customElements.define(n, c);
+  define("sprinkler-control-card", SprinklerControlCard);
+  define("sprinkler-control-settings-card", SprinklerControlSettingsCard);
+  define("sprinkler-control-card-editor", SprinklerControlCardEditor);
+  define("sprinkler-control-settings-card-editor", SprinklerControlSettingsCardEditor);
   window.customCards = window.customCards || [];
-  if (!window.customCards.some((c) => c.type === "sprinkler-control-card")) {
-    window.customCards.push({
-      type: "sprinkler-control-card",
-      name: "Sprinkler Control",
-      description: "Tap to water a zone, long-press for schedules and rain rules.",
-      preview: false,
-    });
+  for (const c of [
+    { type: "sprinkler-control-card", name: "Sprinkler Zone", description: "Tap to water a zone, tap again to stop." },
+    { type: "sprinkler-control-settings-card", name: "Sprinkler Settings", description: "All zones, schedules and rain rules." },
+  ]) {
+    if (!window.customCards.some((x) => x.type === c.type)) window.customCards.push({ ...c, preview: false });
   }
-  console.info(`%c SPRINKLER-CONTROL-CARD %c ${VERSION} `, "background:#2f7fd6;color:#fff;border-radius:3px 0 0 3px", "background:#333;color:#fff;border-radius:0 3px 3px 0");
+  console.info(`%c SPRINKLER-CONTROL %c ${VERSION} `, "background:#2f7fd6;color:#fff;border-radius:3px 0 0 3px", "background:#333;color:#fff;border-radius:0 3px 3px 0");
 }

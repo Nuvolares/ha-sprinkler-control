@@ -2,30 +2,51 @@
 
 Schedules, rain rules and safe run times for sprinkler valves in Home Assistant, with a dashboard card for each zone.
 
-## Using the card
+## Settings
 
-- **Tap** waters the zone for its default minutes. Tap again to stop.
-- **Long-press** (or right-click) opens the settings. They have four tabs:
-  - **Zone:** name, default minutes, safety maximum, run now for 5 to 30 minutes.
-  - **Schedules:** days or every N days, start times, which zones run and for how long, seasonal percentage.
-  - **Rain & rules:** rain delay, weather forecast or rain sensor, freeze limit, which phones get notified.
-  - **History:** the last runs, skips and safety closes.
+Go to **Settings → Devices & services → Sprinkler Control → Configure**:
 
-Zones always water one at a time. A zone is never open longer than its maximum, even when it was opened from somewhere else.
+- **Zones:** which valve, its name, how long a tap waters, and a safety maximum.
+- **Schedules:** days or every N days, start times, and minutes per zone. Zones water one after another, in order.
+- **Rain & rules:** rain forecast, rain sensor, freeze limit, seasonal %, which phones are notified, and the pause between zones.
+
+The settings card shows and edits the same settings.
+
+## Zone buttons
+
+Use a regular tile card, styled however you like, with the toggle action:
+
+```yaml
+type: tile
+entity: valve.sprinkler_zone_1
+tap_action:
+  action: perform-action
+  perform_action: sprinkler_control.toggle_zone
+  data:
+    zone: valve.sprinkler_zone_1
+```
+
+You can also use the built-in button `custom:sprinkler-control-card` (`entity: valve.…`). Tap to water, tap again to stop. It shows a countdown ring.
+
+## Settings card
+
+```yaml
+type: custom:sprinkler-control-settings-card
+display: tile      # button + popup; or "full" to show everything in the card
+title: Sprinklers
+```
+
+It has four tabs:
+- **Zones:** tap and maximum minutes, and water or stop each zone.
+- **Schedules:** the schedule editor, the seasonal %, and run now.
+- **Rain & rules:** rain delay and skip rules.
+- **History:** the latest runs and skips.
 
 ## Install
 
 1. Add this repository to the Marketplace (category: integration), install it, then restart Home Assistant.
 2. Go to Settings → Devices & services → Add integration → **Sprinkler Control**.
-3. Add a card for each zone:
-
-```yaml
-type: custom:sprinkler-control-card
-entity: valve.sprinkler_zone_1
-name: Front Lawn   # optional
-```
-
-The integration serves the card itself, so you don't need to add a dashboard resource.
+3. Pick your valves, then add zone buttons and the settings card (see above). The integration serves the cards itself, so you don't need to add a dashboard resource.
 
 ## Entities and services
 
@@ -38,6 +59,7 @@ The integration serves the card itself, so you don't need to add a dashboard res
 | Service | What it does |
 |---|---|
 | `sprinkler_control.run_zone` | `zone` (valve entity), `minutes` |
+| `sprinkler_control.toggle_zone` | `zone`, `minutes`. Starts the zone, or stops it if it's running. |
 | `sprinkler_control.run_program` | `program` (name), `apply_rules` |
 | `sprinkler_control.stop` | `zone`. Leave it empty to stop everything. |
 | `sprinkler_control.rain_delay` | `hours`. `0` clears the delay. |

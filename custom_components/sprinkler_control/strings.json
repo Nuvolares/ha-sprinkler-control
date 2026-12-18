@@ -3,7 +3,10 @@
     "step": {
       "user": {
         "title": "Sprinkler Control",
-        "description": "Schedules and safe run times for your sprinkler valves. Afterwards add the card `custom:sprinkler-control-card` with a valve entity to a dashboard. Tap the card to water, long-press it for its settings, schedules and rain rules."
+        "description": "Pick the valves of your sprinkler zones. Change zones, schedules and rain rules later under Configure. On a dashboard, `custom:sprinkler-control-card` starts a zone with a tap, and `custom:sprinkler-control-settings-card` shows every zone and schedule.",
+        "data": {
+          "valves": "Sprinkler valves"
+        }
       }
     },
     "abort": {
@@ -16,31 +19,170 @@
       "name": "Run zone",
       "description": "Waters one zone now (after whatever is already running).",
       "fields": {
-        "zone": {"name": "Zone", "description": "The zone's valve entity (or its zone id)."},
-        "minutes": {"name": "Minutes", "description": "How long. Default: the zone's own minutes. Never longer than its maximum."}
+        "zone": {
+          "name": "Zone",
+          "description": "The zone's valve entity (or its zone id)."
+        },
+        "minutes": {
+          "name": "Minutes",
+          "description": "How long. Default: the zone's own minutes. Never longer than its maximum."
+        }
       }
     },
     "run_program": {
       "name": "Run schedule",
       "description": "Runs a schedule's zones now, one after another.",
       "fields": {
-        "program": {"name": "Schedule", "description": "The schedule's name or id."},
-        "apply_rules": {"name": "Apply rain rules", "description": "Skip like a scheduled run would (rain delay, rain, freeze)."}
+        "program": {
+          "name": "Schedule",
+          "description": "The schedule's name or id."
+        },
+        "apply_rules": {
+          "name": "Apply rain rules",
+          "description": "Skip like a scheduled run would (rain delay, rain, freeze)."
+        }
       }
     },
     "stop": {
       "name": "Stop",
       "description": "Stops one zone, or everything when no zone is given.",
       "fields": {
-        "zone": {"name": "Zone", "description": "The zone's valve entity (or its zone id). Empty: stop all."}
+        "zone": {
+          "name": "Zone",
+          "description": "The zone's valve entity (or its zone id). Empty: stop all."
+        }
       }
     },
     "rain_delay": {
       "name": "Rain delay",
       "description": "No scheduled watering for this many hours (0 clears the delay).",
       "fields": {
-        "hours": {"name": "Hours", "description": "How long to pause the schedules."}
+        "hours": {
+          "name": "Hours",
+          "description": "How long to pause the schedules."
+        }
       }
+    },
+    "toggle_zone": {
+      "name": "Toggle zone",
+      "description": "Starts a zone, or stops it when it is watering, waiting or open. Use it as a tile card's tap action.",
+      "fields": {
+        "zone": {
+          "name": "Zone",
+          "description": "The zone's valve entity."
+        },
+        "minutes": {
+          "name": "Minutes",
+          "description": "How long when starting. Default: the zone's own minutes."
+        }
+      }
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Sprinkler Control",
+        "menu_options": {
+          "zones": "Zones",
+          "schedules": "Schedules",
+          "rules": "Rain & rules"
+        }
+      },
+      "zones": {
+        "title": "Zones",
+        "menu_options": {
+          "zone_add": "Add a zone",
+          "zone_pick": "Edit a zone",
+          "zone_remove": "Remove zones"
+        }
+      },
+      "zone_pick": {
+        "title": "Edit a zone",
+        "data": {
+          "zone": "Zone"
+        }
+      },
+      "zone_edit": {
+        "title": "Zone settings",
+        "description": "Valve: {entity}",
+        "data": {
+          "entity": "Valve",
+          "name": "Name",
+          "minutes": "A tap waters for",
+          "max_minutes": "Never longer than",
+          "icon": "Icon"
+        },
+        "data_description": {
+          "max_minutes": "Safety limit. The valve closes after this time, also when it was opened somewhere else."
+        }
+      },
+      "zone_remove": {
+        "title": "Remove zones",
+        "data": {
+          "zones": "Zones to remove"
+        }
+      },
+      "schedules": {
+        "title": "Schedules",
+        "menu_options": {
+          "schedule_add": "Add a schedule",
+          "schedule_pick": "Edit a schedule",
+          "schedule_remove": "Remove schedules"
+        }
+      },
+      "schedule_pick": {
+        "title": "Edit a schedule",
+        "data": {
+          "schedule": "Schedule"
+        }
+      },
+      "schedule_edit": {
+        "title": "Schedule",
+        "description": "Zones run one after another, in the order listed. Set a zone to 0 minutes to leave it out.\n{zones}",
+        "data": {
+          "name": "Name",
+          "enabled": "Water automatically",
+          "repeat": "Repeat",
+          "days": "Days",
+          "starts": "Start times"
+        },
+        "data_description": {
+          "starts": "One or more times, separated by commas, e.g. 06:00, 19:30",
+          "days": "Only used with \"On the days below\"."
+        }
+      },
+      "schedule_remove": {
+        "title": "Remove schedules",
+        "data": {
+          "schedules": "Schedules to remove"
+        }
+      },
+      "rules": {
+        "title": "Rain & rules",
+        "data": {
+          "weather": "Weather forecast",
+          "rain_probability": "Skip at chance of rain of at least",
+          "rain_sensor": "Rain sensor",
+          "temp_sensor": "Outdoor temperature sensor",
+          "freeze_temp": "Skip at or below this temperature",
+          "seasonal": "Seasonal adjustment",
+          "notify": "Notify these phones",
+          "gap_seconds": "Pause between zones"
+        },
+        "data_description": {
+          "temp_sensor": "Empty: the weather forecast's temperature is used.",
+          "freeze_temp": "Empty: no freeze rule.",
+          "seasonal": "Scales every scheduled duration, e.g. 60% in spring, 120% in a heat wave.",
+          "notify": "Scheduled starts, skips and safety closes."
+        }
+      }
+    },
+    "error": {
+      "zone_exists": "This valve is already a zone.",
+      "invalid": "Invalid value.",
+      "bad_time": "Use times like 06:00, 19:30.",
+      "no_days": "Pick at least one day.",
+      "no_zones": "Give at least one zone some minutes."
     }
   }
 }

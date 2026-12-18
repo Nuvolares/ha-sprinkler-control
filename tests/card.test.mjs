@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { fmtDuration, nextForZone, zoneStatus } from "../custom_components/sprinkler_control/frontend/sprinkler-control-card.js";
+import { fmtDuration, nextForZone, systemStatus, zoneStatus } from "../custom_components/sprinkler_control/frontend/sprinkler-control-card.js";
 
 test("fmtDuration", () => {
   assert.equal(fmtDuration(65), "1:05");
@@ -30,4 +30,11 @@ test("zoneStatus: running, queued, external, unavailable", () => {
   assert.equal(zoneStatus(data, "z3", "open", 700).kind, "external");
   assert.equal(zoneStatus(data, "z1", "unavailable", 700).kind, "unavailable");
   assert.equal(zoneStatus(data, "z4", "closed", 700).text, "Off");
+});
+
+test("systemStatus: watering, next schedule, nothing", () => {
+  const zones = [{ id: "z1", name: "Front" }];
+  assert.deepEqual(systemStatus({ zones, settings: {}, state: { current: { zone: "z1", ends: 760 } } }, 700), { on: true, text: "Front · 1:00" });
+  assert.equal(systemStatus({ zones, settings: {}, state: { next: {} } }, 700).text, "No schedule");
+  assert.match(systemStatus({ zones, settings: {}, state: { next: { a: "2030-01-01T06:00:00", b: null } } }, 700).text, /^Next /);
 });

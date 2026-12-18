@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.0
+
+- All settings are now in the integration: Settings → Devices & services → Sprinkler Control → Configure, with Zones, Schedules and Rain & rules. When you add the integration, it asks for your valves.
+- New `custom:sprinkler-control-settings-card` shows every zone, schedule, rain rule and the history. It is a button with a popup (`display: tile`) or shows everything inline (`display: full`), styled like the climate settings card.
+- The zone card has no long-press dialog any more: a tap starts the zone, another tap stops it.
+- New action `sprinkler_control.toggle_zone` starts a zone or stops it if it's running. Use it as a regular tile card's tap action to keep your own tile style.
+
 ## 0.1.1
 
 - Brand icon: a sprinkler head with spray arcs on a lawn.
