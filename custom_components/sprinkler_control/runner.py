@@ -5,6 +5,8 @@ Rules it keeps:
 - Every run is capped at the zone's max minutes.
 - A valve opened outside this integration (its own tile, the device, an
   automation) is closed after the zone's max minutes too.
+- Scheduled watering keeps to the local watering rules (watering.py): it doesn't start
+  outside the allowed time and ends when that time ends. Watering by hand isn't blocked.
 - What is running is saved, so after a restart an expired run is closed
   and an unexpired one is finished on time.
 """
@@ -12,22 +14,32 @@ Rules it keeps:
 from __future__ import annotations
 
 import asyncio
-from datetime import datetime
+from datetime import datetime, timedelta
 import logging
 import time
 from typing import Any
 
 from homeassistant.const import STATE_ON
 from homeassistant.core import CALLBACK_TYPE, Event, EventStateChangedData, HomeAssistant, callback
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.dispatcher import async_dispatcher_connect, async_dispatcher_send
-from homeassistant.helpers.event import async_call_later, async_track_state_change_event, async_track_time_change
+from homeassistant.helpers.event import (
+    async_call_later,
+    async_track_state_change_event,
+    async_track_time_change,
+    async_track_time_interval,
+)
 from homeassistant.util import dt as dt_util
 
 from .const import SIGNAL_STATE, SIGNAL_UPDATED
 from .schedule import build_queue, describe, is_due, next_run, skip_reason
 from .store import SprinklerData, SprinklerError
+from . import watering
 
 _LOGGER = logging.getLogger(__name__)
+
+DROUGHT_CHECK = timedelta(hours=12)
+MAX_PAGE_BYTES = 3_000_000
 
 OPEN_STATES = ("open", "opening", STATE_ON)
 
@@ -49,18 +61,22 @@ class SprinklerRunner:
         self._unsub_states: CALLBACK_TYPE | None = None
         self._expected: dict[str, bool] = {}         # entity -> state we just asked for (True = open)
         self._lock = asyncio.Lock()
+        self._checking = False
 
     # ------------------------------------------------------------ lifecycle
     async def async_start(self) -> None:
         await self._restore()   # first: anything below would save the (still empty) run state
         self._unsubs.append(async_track_time_change(self.hass, self._tick, second=0))
         self._unsubs.append(async_dispatcher_connect(self.hass, SIGNAL_UPDATED, self._watch_valves))
+        self._unsubs.append(async_dispatcher_connect(self.hass, SIGNAL_UPDATED, self._drought_settings_changed))
+        self._unsubs.append(async_track_time_interval(self.hass, self._drought_tick, DROUGHT_CHECK))
         self._watch_valves()
         # valves already open when we start: put them under the max-minutes guard
         for zone in self.data.zones.values():
             st = self.hass.states.get(zone["entity"])
             if st and is_open(st.state) and (not self.current or self.current["zone"] != zone["id"]):
                 self._guard_external(zone)
+        self.hass.async_create_background_task(self.check_drought(), "sprinkler_control drought check")
 
     @callback
     def async_stop(self, save: bool = True) -> None:
@@ -115,8 +131,10 @@ class SprinklerRunner:
     async def run_program(self, program_ref: str, scheduled: bool = False) -> str | None:
         """Queue a program's zones. Returns the skip reason if rules prevented it."""
         prog = self.data.resolve_program(program_ref)
+        rule = watering.make_rule(self.data.settings, self.data.drought) if scheduled else None
         if scheduled:
-            reason = skip_reason(self.data.settings, await self._conditions(), dt_util.now())
+            reason = watering.blocked_reason(rule, dt_util.now()) or skip_reason(
+                self.data.settings, await self._conditions(), dt_util.now())
             if reason:
                 self._log("skipped", program=prog["id"], note=reason)
                 await self._notify(f"{prog['name']} skipped", f"Watering skipped: {reason}.")
@@ -125,6 +143,8 @@ class SprinklerRunner:
         steps = build_queue(prog, self.data.zones, self.data.settings.get("seasonal", 100))
         if not steps:
             raise SprinklerError("This schedule has no zones with minutes")
+        if rule and (end := watering.allowed_until(rule, dt_util.now())):
+            steps = [{**step, "until": end.timestamp()} for step in steps]
         async with self._lock:
             for step in steps:
                 self.queue = [q for q in self.queue if q["zone"] != step["zone"]]
@@ -172,8 +192,10 @@ class SprinklerRunner:
         """Everything the card shows about what is happening."""
         now = dt_util.now()
         nxt = {}
+        rule = watering.make_rule(self.data.settings, self.data.drought)
+        ok = (lambda start: watering.allowed(rule, start)) if rule else None
         for p in self.data.programs.values():
-            n = next_run(p, now)
+            n = next_run(p, now, allowed=ok)
             nxt[p["id"]] = n.isoformat() if n else None
         return {
             "now": time.time(),
@@ -183,7 +205,93 @@ class SprinklerRunner:
             "next": nxt,
             "describe": {p["id"]: describe(p) for p in self.data.programs.values()},
             "history": self.data.history[:10],
+            "watering": self._watering(rule, now),
         }
+
+    def _watering(self, rule: dict[str, Any] | None, now: datetime) -> dict[str, Any] | None:
+        """The local watering rules right now, for the card and Configure."""
+        if rule is None:
+            return None
+        s, drought = self.data.settings, self.data.drought
+        auto = s.get("drought_level", "auto") == "auto"
+        warnings = []
+        if auto and rule["level"] is None:
+            warnings.append("The drought level isn't known yet. Check the official page or set it by hand."
+                            + (f" ({drought['error']})" if drought.get("error") else ""))
+        elif auto and (drought.get("error") or watering.stale(drought, now)):
+            warnings.append(f"Couldn't read the official page; still using level {rule['level']}."
+                            + (f" ({drought['error']})" if drought.get("error") else ""))
+        if rule["level"] == 2 and not rule["address"]:
+            warnings.append("Set whether your house number is even or odd: at level 2 it decides your two days.")
+        until, nxt = watering.allowed_until(rule, now), watering.next_allowed(rule, now)
+        gap = int(s.get("gap_seconds") or 0)
+        clash = {}
+        for p in self.data.programs.values():
+            steps = build_queue(p, self.data.zones, s.get("seasonal", 100))
+            secs = sum(x["seconds"] for x in steps) + gap * max(0, len(steps) - 1)
+            if found := watering.conflicts(p, rule, now, secs):
+                clash[p["id"]] = found
+        return {
+            "level": rule["level"],
+            "auto": auto,
+            "text": watering.describe_rule(rule),
+            "allowed": until is not None,
+            "until": until.isoformat() if until else None,
+            "next": nxt.isoformat() if nxt else None,
+            "checked": drought.get("checked") if auto else None,
+            "says": drought.get("text") if auto else None,
+            "page": s.get("drought_page") or watering.DEFAULT_PAGE,
+            "warnings": warnings,
+            "conflicts": clash,
+        }
+
+    # ------------------------------------------------------------ drought level
+    @callback
+    def _drought_settings_changed(self) -> None:
+        """Rules switched on or another page chosen: read it now instead of at the next check."""
+        page = self.data.settings.get("drought_page") or watering.DEFAULT_PAGE
+        if self.data.drought.get("page") != page:
+            self.hass.async_create_background_task(self.check_drought(), "sprinkler_control drought check")
+
+    async def _drought_tick(self, _now: Any = None) -> None:
+        await self.check_drought()
+
+    async def check_drought(self) -> None:
+        """Read the drought level from the official page. On any problem the last known level stays."""
+        s = self.data.settings
+        if s.get("watering_rules") != watering.GEORGIA or s.get("drought_level", "auto") != "auto" or self._checking:
+            return
+        self._checking = True
+        page, old = s.get("drought_page") or watering.DEFAULT_PAGE, self.data.drought
+        try:
+            async with asyncio.timeout(40):
+                async with async_get_clientsession(self.hass).get(page) as resp:
+                    resp.raise_for_status()
+                    raw = bytearray()
+                    async for chunk in resp.content.iter_chunked(65536):
+                        raw += chunk
+                        if len(raw) > MAX_PAGE_BYTES:
+                            raise ValueError("the page is too large")
+            found = await self.hass.async_add_executor_job(
+                watering.level_from_page, raw.decode("utf-8", errors="replace"))
+            if found is None:
+                raise ValueError("the page doesn't clearly state a level")
+            new = {"level": found[0], "text": found[1], "checked": dt_util.now().isoformat(timespec="seconds"), "page": page}
+        except Exception as err:  # noqa: BLE001 - shown in the card; the last known level stays in force
+            _LOGGER.warning("Could not read the drought level from %s: %s", page, err or type(err).__name__)
+            new = {**old, "page": page, "error": str(err)[:120] or type(err).__name__}
+        finally:
+            self._checking = False
+        self.data.drought = new
+        self._changed()   # saves too
+        if old.get("level") is not None and new["level"] != old["level"]:
+            rule = watering.make_rule(s, new)
+            if rule:
+                await self._notify(f"Drought level is now {new['level']}",
+                                   f"{watering.describe_rule(rule)}. Sprinkler schedules follow this automatically.")
+        # the page setting may have changed while we were reading
+        if (s.get("drought_page") or watering.DEFAULT_PAGE) != page:
+            await self.check_drought()
 
     # ------------------------------------------------------------ internals
     async def _start_next(self) -> None:
@@ -192,6 +300,14 @@ class SprinklerRunner:
             zone = self.data.zones.get(item["zone"])
             if not zone:
                 continue
+            if item.get("until"):   # scheduled: end when the allowed watering time ends
+                left = int(item["until"] - time.time())
+                if left < 30:
+                    self._log("skipped", zone=zone["id"], note="allowed watering time is over")
+                    continue
+                if left < item["seconds"]:
+                    self._log("shortened", zone=zone["id"], note=f"to {max(1, round(left / 60))} min: allowed watering time ends")
+                    item = {**item, "seconds": left}
             ok = await self._set_valve(zone, True)
             if not ok:
                 self._log("failed", zone=zone["id"], note="valve unavailable")

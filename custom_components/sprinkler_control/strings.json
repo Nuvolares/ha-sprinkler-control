@@ -87,6 +87,7 @@
           "zones": "Zones",
           "schedules": "Schedules",
           "rules": "Rain & rules",
+          "watering_rules": "Watering rules",
           "rain_delay": "Rain delay",
           "history": "History"
         }
@@ -202,6 +203,21 @@
       "history": {
         "title": "History",
         "description": "The last runs and skips, newest first:\n\n{history}"
+      },
+      "watering_rules": {
+        "title": "Watering rules",
+        "description": "{status}\nSchedules only water when it is allowed. Watering by hand is not blocked.",
+        "data": {
+          "watering_rules": "Rules",
+          "address": "House number",
+          "drought_level": "Drought level",
+          "drought_page": "Official page with the drought level"
+        },
+        "data_description": {
+          "address": "Decides your two watering days at drought level 2.",
+          "drought_level": "Automatic checks the page twice a day and tells your phones when the level changes.",
+          "drought_page": "For example your county's page about outdoor water use. Empty: {default_page}"
+        }
       }
     },
     "error": {
@@ -209,7 +225,8 @@
       "invalid": "Invalid value.",
       "bad_time": "Use times like 06:00, 19:30.",
       "no_days": "Pick at least one day.",
-      "no_zones": "Give at least one zone some minutes."
+      "no_zones": "Give at least one zone some minutes.",
+      "bad_page": "Use a full, secure web address (https)."
     }
   }
 }

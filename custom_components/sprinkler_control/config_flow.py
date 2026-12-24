@@ -5,6 +5,7 @@ Settings → Devices & services → Sprinkler Control → Configure:
   Schedules  add / edit / remove a schedule (days or every N days, start times, minutes per zone)
   Rules      rain forecast, rain sensor, freeze limit, seasonal %, notifications, pause between zones
   Water now  water one zone or run a schedule now, or stop everything
+  Watering rules  Georgia's allowed hours and days, and the drought level
   Rain delay pause all watering for some days
   History    the last runs and skips
 
@@ -26,6 +27,7 @@ from homeassistant.util import dt as dt_util
 from .const import DEFAULT_ZONE, DOMAIN, NAME
 from .schedule import DAY_NAMES, parse_hhmm
 from .store import SprinklerError
+from .watering import DEFAULT_PAGE
 
 VALVE_SELECTOR = selector.EntitySelector(selector.EntitySelectorConfig(domain=["valve", "switch"]))
 MINUTES = selector.NumberSelector(selector.NumberSelectorConfig(min=1, max=240, step=1, unit_of_measurement="min",
@@ -74,7 +76,7 @@ class SprinklerOptionsFlow(OptionsFlow):
 
     # ---------------- top menu ----------------
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
-        return self.async_show_menu(step_id="init", menu_options=["water_now", "zones", "schedules", "rules", "rain_delay", "history"])
+        return self.async_show_menu(step_id="init", menu_options=["water_now", "zones", "schedules", "rules", "watering_rules", "rain_delay", "history"])
 
     # ---------------- zones ----------------
     async def async_step_zones(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
@@ -278,6 +280,45 @@ class SprinklerOptionsFlow(OptionsFlow):
                                     data_schema=vol.Schema({
             vol.Required("days", default=0): selector.NumberSelector(selector.NumberSelectorConfig(
                 min=0, max=14, step=1, unit_of_measurement="days", mode=selector.NumberSelectorMode.SLIDER)),
+        }))
+
+    # ---------------- watering rules ----------------
+    async def async_step_watering_rules(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        s = self._data.settings
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            try:
+                await self._data.save_settings({
+                    "watering_rules": "georgia" if user_input["watering_rules"] == "georgia" else "",
+                    "address": user_input.get("address"),
+                    "drought_level": user_input.get("drought_level", "auto"),
+                    "drought_page": user_input.get("drought_page") or "",
+                })
+                return self._done()
+            except SprinklerError:
+                errors["drought_page"] = "bad_page"
+        w = self._runner.snapshot()["watering"]
+        if w is None:
+            status = "The rules are off."
+        else:
+            level = "unknown" if w["level"] is None else w["level"]
+            status = " ".join([f"Drought level: {level}. {w['text']}.", *w["warnings"]])
+
+        def pick(options: dict[str, str]) -> selector.SelectSelector:
+            return selector.SelectSelector(selector.SelectSelectorConfig(
+                options=[selector.SelectOptionDict(value=k, label=v) for k, v in options.items()],
+                mode=selector.SelectSelectorMode.DROPDOWN))
+
+        return self.async_show_form(step_id="watering_rules", errors=errors,
+                                    description_placeholders={"status": status, "default_page": DEFAULT_PAGE},
+                                    data_schema=vol.Schema({
+            vol.Required("watering_rules", default=s.get("watering_rules") or "off"): pick({"off": "Off", "georgia": "Georgia"}),
+            vol.Required("address", default=s.get("address") or "unset"): pick(
+                {"unset": "Not set", "even": "Even", "odd": "Odd"}),
+            vol.Required("drought_level", default=s.get("drought_level", "auto")): pick(
+                {"auto": "Automatic (official page)", "0": "No drought", "1": "Level 1", "2": "Level 2", "3": "Level 3"}),
+            vol.Optional("drought_page", description={"suggested_value": s.get("drought_page") or None}):
+                selector.TextSelector(selector.TextSelectorConfig(type=selector.TextSelectorType.URL)),
         }))
 
     # ---------------- history ----------------

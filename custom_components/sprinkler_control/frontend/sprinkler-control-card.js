@@ -17,7 +17,7 @@
  * The same settings are under Settings → Devices & services → Sprinkler Control → Configure.
  */
 
-const VERSION = "0.3.3";
+const VERSION = "0.4.0";
 const DOMAIN = "sprinkler_control";
 const DAYS = ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"];
 const Base = typeof HTMLElement !== "undefined" ? HTMLElement : class {};
@@ -91,6 +91,18 @@ export function systemStatus(data, nowSec) {
   }
   const next = Object.entries(st.next || {}).filter(([, v]) => v).sort((a, b) => (a[1] < b[1] ? -1 : 1))[0];
   return { on: false, text: next ? `Next ${fmtNext(next[1])}` : "No schedule" };
+}
+
+/** The local watering rules in one line plus details, or null when they are off. */
+export function wateringStatus(data, now = new Date()) {
+  const w = data?.state?.watering;
+  if (!w) return null;
+  const level = w.level == null ? "Drought level unknown" : w.level === 0 ? "No drought level" : `Drought level ${w.level}`;
+  let text;
+  if (w.allowed) text = `Watering allowed until ${fmtNext(w.until, now).replace(/^Today /, "")}`;
+  else text = w.next ? `No watering until ${fmtNext(w.next, now).replace(/^Today /, "")}` : "No lawn watering allowed";
+  const checked = w.auto && w.checked ? `checked ${new Date(w.checked).toLocaleDateString([], { month: "short", day: "numeric" })}` : w.auto ? "" : "set by hand";
+  return { ok: w.allowed, text, rule: `${level} · ${w.text}`, checked, warnings: w.warnings || [] };
 }
 
 /* ------------------------------------------------------------------ */
@@ -426,7 +438,16 @@ input[type=range] { width: 100%; accent-color: var(--sc-water); }
 .hist:first-child { border-top: 0; }
 .hist .t { color: var(--sc-muted); }
 .hist .r { font-weight: 600; text-transform: capitalize; }
-.r.skipped, .r.failed, .r.safety_close { color: var(--warning-color, #f7a23b); }
+.r.skipped, .r.failed, .r.shortened, .r.safety_close { color: var(--warning-color, #f7a23b); }
+.allow { --c: var(--success-color, #43a047); display: flex; align-items: flex-start; gap: 10px; margin: 8px 0 6px; padding: 8px 12px; border-radius: 12px;
+  background: color-mix(in srgb, var(--c) 13%, transparent); }
+.allow.no { --c: var(--warning-color, #f7a23b); }
+.allow > ha-icon { --mdc-icon-size: 22px; color: var(--c); flex: none; }
+.allow .at { font-size: .9rem; font-weight: 600; }
+.allow .ar { font-size: .78rem; color: var(--sc-muted); line-height: 1.35; }
+.allow .aw, .clash { font-size: .78rem; line-height: 1.35; color: var(--primary-text-color); display: flex; gap: 5px; margin-top: 3px; }
+.allow .aw ha-icon, .clash ha-icon { --mdc-icon-size: 15px; color: var(--warning-color, #f7a23b); flex: none; }
+.hint a { color: var(--primary-color); }
 .err { padding: 10px 4px; color: var(--sc-muted); font-size: .85rem; }
 .toast { position: sticky; bottom: 6px; z-index: 3; margin-top: 8px; padding: 8px 12px; border-radius: 10px; font-size: .82rem;
   background: var(--error-color, #db4437); color: #fff; box-shadow: 0 6px 20px rgba(0,0,0,.25); }
@@ -450,7 +471,8 @@ input[type=range] { width: 100%; accent-color: var(--sc-water); }
   .tm input { font-size: 1.02rem; }
   .day { width: 44px; height: 38px; border-radius: 19px; font-size: .9rem; }
   .pill { height: 38px; padding: 0 16px; border-radius: 19px; font-size: .92rem; }
-  .hint, .lbl { font-size: .9rem; }
+  .hint, .lbl, .allow .ar, .allow .aw, .clash { font-size: .9rem; }
+  .allow .at { font-size: 1.05rem; }
   .hist { font-size: .92rem; }
 }
 @container (max-width: 380px) {
@@ -547,8 +569,18 @@ class SettingsPanel {
         ${this.closable ? `<button class="ib x" data-close title="Close"><ha-icon icon="mdi:close"></ha-icon></button>` : ""}</div>
       <div class="seg">${tabs.map(([k, i, l]) => `<button class="sg ${this.tab === k ? "on" : ""}" data-tab="${k}"><ha-icon icon="${i}"></ha-icon><span>${l}</span></button>`).join("")}</div>
       ${admin ? "" : `<div class="ro">Only an administrator can change settings.</div>`}
+      ${this.tab === "history" ? "" : this.allowance(d)}
       <div class="body">${this[`t_${this.tab}`](d, admin)}</div>
       ${this.error ? `<div class="toast">${esc(this.error)}</div>` : ""}`;
+  }
+
+  /** What the local watering rules allow right now. */
+  allowance(d) {
+    const w = wateringStatus(d, new Date(hub.now() * 1000));
+    if (!w) return "";
+    return `<div class="allow ${w.ok ? "" : "no"}"><ha-icon icon="${w.ok ? "mdi:water-check" : "mdi:water-off"}"></ha-icon>
+      <div class="rn"><div class="at">${esc(w.text)}</div><div class="ar">${esc(w.rule)}</div>
+        ${w.warnings.map((x) => `<div class="aw"><ha-icon icon="mdi:alert"></ha-icon><span>${esc(x)}</span></div>`).join("")}</div></div>`;
   }
 
   t_zones(d, admin) {
@@ -614,10 +646,11 @@ class SettingsPanel {
           <div class="cur">${esc(desc)} · ${esc(who)} · ${total} min${p.enabled && next ? ` · next ${esc(fmtNext(next))}` : p.enabled ? "" : " · paused"}</div></div>
         <button class="ib run" data-prun="${p.id}" title="Run now"><ha-icon icon="mdi:play"></ha-icon></button>
         <button class="ib x" data-pexp="${p.id}" title="${open ? "Close" : "Edit"}"><ha-icon icon="mdi:${open ? "chevron-up" : "pencil"}"></ha-icon></button></div>`;
-    if (!open) return `<div class="prog">${head}</div>`;
+    const clash = (d.state?.watering?.conflicts?.[p.id] || []).map((x) => `<div class="clash"><ha-icon icon="mdi:alert"></ha-icon><span>${esc(x)}</span></div>`).join("");
+    if (!open) return `<div class="prog">${head}${clash ? `<div>${clash}</div>` : ""}</div>`;
     const interval = Number(p.interval_days || 0);
     const steps = Object.fromEntries((p.zones || []).map((s) => [s.zone, s.minutes]));
-    return `<div class="prog">${head}
+    return `<div class="prog">${head}${clash ? `<div>${clash}</div>` : ""}
       <div class="row two"><span class="lbl">Name</span><input class="txt" data-pname="${p.id}" value="${esc(p.name)}" ${dis}></div>
       <div class="row two"><span class="lbl">Repeat</span><select data-pmode="${p.id}" ${dis}>
           <option value="0" ${interval ? "" : "selected"}>On these days</option>
@@ -660,9 +693,28 @@ class SettingsPanel {
       <div class="row two"><span class="lbl">Outdoor temperature</span><select data-set="temp_sensor" ${dis}>${opt(o.temp_sensor, s.temp_sensor, s.weather ? "From the forecast" : "None")}</select></div>
       <div class="row two"><span class="lbl">Skip at or below</span>${stepper("freeze", s.freeze_temp === "" ? null : s.freeze_temp, "°", admin, "")}</div>
       <div class="row two"><span class="lbl">Pause between zones</span>${stepper("gap", s.gap_seconds, "s", admin, "")}</div>
-      <div class="lbl" style="margin-top:8px">Notify (scheduled starts, skips, safety closes)</div>
+      ${this.rulesSection(d, dis)}
+      <div class="lbl" style="margin-top:8px">Notify (scheduled starts, skips, safety closes, drought level changes)</div>
       <div class="wrap" style="margin-top:6px">${(o.notify || []).map((n) => `<button class="pill ${(s.notify || []).includes(n.id) ? "on" : ""}" data-notify="${esc(n.id)}" ${dis}>
         <ha-icon icon="mdi:cellphone"></ha-icon>${esc(n.name)}</button>`).join("") || `<span class="hint">No Companion app phones found.</span>`}</div>`;
+  }
+
+  /** Watering rules settings (part of Rain & rules). */
+  rulesSection(d, dis) {
+    const s = d.settings || {};
+    if (s.watering_rules === undefined) return ""; // integration older than the card (until Home Assistant restarts)
+    const sel = (key, val, opts) => `<select data-set="${key}" ${dis}>${opts.map(([v, l]) => `<option value="${v}" ${v === val ? "selected" : ""}>${l}</option>`).join("")}</select>`;
+    const on = s.watering_rules === "georgia";
+    const w = d.state?.watering;
+    const st = wateringStatus(d, new Date(hub.now() * 1000));
+    return `
+      <div class="row two"><div class="rn"><div class="nm"><ha-icon icon="mdi:gavel"></ha-icon>Watering rules</div>
+          <div class="cur">Schedules only water when it's allowed</div></div>${sel("watering_rules", s.watering_rules, [["", "Off"], ["georgia", "Georgia"]])}</div>
+      ${on ? `<div class="row two"><div class="rn"><span class="lbl">House number</span><div class="cur">Decides your days at level 2</div></div>
+          ${sel("address", s.address, [["", "Not set"], ["even", "Even"], ["odd", "Odd"]])}</div>
+        <div class="row two"><span class="lbl">Drought level</span>${sel("drought_level", s.drought_level, [["auto", "Automatic"], ["0", "No drought"], ["1", "Level 1"], ["2", "Level 2"], ["3", "Level 3"]])}</div>
+        ${s.drought_level === "auto" ? `<div class="row two"><span class="lbl">Official page</span><input class="txt" type="url" data-set="drought_page" value="${esc(s.drought_page)}" placeholder="Georgia EPD" ${dis}></div>
+          <div class="hint">${w?.says ? `“${esc(w.says)}” ` : ""}<a href="${esc(w?.page)}" target="_blank" rel="noopener noreferrer">Open the page</a>${st?.checked ? ` · ${esc(st.checked)}` : ""}</div>` : ""}` : ""}`;
   }
 
   t_history(d) {

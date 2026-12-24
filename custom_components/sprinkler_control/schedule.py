@@ -48,8 +48,8 @@ def is_due(program: dict[str, Any], now: datetime) -> bool:
     return any(parse_hhmm(s) == (now.hour, now.minute) for s in program.get("starts") or [])
 
 
-def next_run(program: dict[str, Any], now: datetime, horizon_days: int = 60) -> datetime | None:
-    """The next start after ``now`` (same tzinfo as ``now``), or None."""
+def next_run(program: dict[str, Any], now: datetime, horizon_days: int = 60, allowed: Any = None) -> datetime | None:
+    """The next start after ``now`` (same tzinfo as ``now``), or None. ``allowed(start)`` can rule starts out."""
     if not program.get("enabled", True) or not program_zones(program):
         return None
     times = sorted(t for t in (parse_hhmm(s) for s in program.get("starts") or []) if t)
@@ -62,7 +62,7 @@ def next_run(program: dict[str, Any], now: datetime, horizon_days: int = 60) -> 
         for hh, mm in times:
             when = now.replace(year=day.year, month=day.month, day=day.day,
                                hour=hh, minute=mm, second=0, microsecond=0)
-            if when > now:
+            if when > now and (allowed is None or allowed(when)):
                 return when
     return None
 

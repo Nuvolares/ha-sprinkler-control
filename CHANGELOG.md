@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.0
+
+- New: watering rules for Georgia (off by default). Schedules only water when it is allowed: before 10 AM or after 4 PM, on two days a week at drought level 2, and not at all at level 3.
+- The drought level is read twice a day from an official page (Georgia EPD, or your county's page), and your phones are told when it changes. It can also be set by hand.
+- The settings card shows whether watering is allowed now, and marks what the rules would skip or cut short in a schedule.
+- Configure has the same settings under Watering rules. The status sensor has new attributes: drought_level, watering_allowed, watering_rule.
+
 ## 0.3.3
 
 - Settings card: back to the big centred button (as in 0.2.2–0.3.1). The 0.3.2 one-row tile is undone.

@@ -51,6 +51,7 @@ class SprinklerData:
         self.settings: dict[str, Any] = dict(DEFAULT_SETTINGS)
         self.history: list[dict[str, Any]] = []   # last runs / skips, newest first
         self.run_state: dict[str, Any] = {}       # persisted runner state (see runner.py)
+        self.drought: dict[str, Any] = {}         # {level, text, checked, page, error} from the official page
         self.on_structure_change = None           # set by __init__: zones or programs added/removed
 
     async def async_load(self) -> None:
@@ -60,6 +61,7 @@ class SprinklerData:
         self.settings = {**DEFAULT_SETTINGS, **raw.get("settings", {})}
         self.history = raw.get("history", [])[:30]
         self.run_state = raw.get("run_state", {})
+        self.drought = raw.get("drought", {})
 
     def _data(self) -> dict[str, Any]:
         return {
@@ -68,6 +70,7 @@ class SprinklerData:
             "settings": self.settings,
             "history": self.history[:30],
             "run_state": self.run_state,
+            "drought": self.drought,
         }
 
     async def async_save(self, notify: bool = True) -> None:
@@ -207,6 +210,17 @@ class SprinklerData:
             s["notify"] = [_text(n, limit=120).removeprefix("notify.") for n in data["notify"] or [] if n][:10]
         if "gap_seconds" in data:
             s["gap_seconds"] = int(_num(data["gap_seconds"], 0, 120, 5))
+        if "watering_rules" in data:
+            s["watering_rules"] = "georgia" if data["watering_rules"] == "georgia" else ""
+        if "address" in data:
+            s["address"] = data["address"] if data["address"] in ("even", "odd") else ""
+        if "drought_level" in data:
+            s["drought_level"] = str(data["drought_level"]) if str(data["drought_level"]) in ("0", "1", "2", "3") else "auto"
+        if "drought_page" in data:
+            page = _text(data["drought_page"], limit=500)
+            if page and not page.lower().startswith("https://"):
+                raise SprinklerError("The drought page must be a web address starting with https://")
+            s["drought_page"] = page
         if "rain_delay_until" in data:
             s["rain_delay_until"] = data["rain_delay_until"] or None
         await self.async_save()

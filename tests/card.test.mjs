@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { fmtDuration, nextForZone, systemStatus, zoneStatus } from "../custom_components/sprinkler_control/frontend/sprinkler-control-card.js";
+import { fmtDuration, nextForZone, systemStatus, wateringStatus, zoneStatus } from "../custom_components/sprinkler_control/frontend/sprinkler-control-card.js";
 
 test("fmtDuration", () => {
   assert.equal(fmtDuration(65), "1:05");
@@ -37,4 +37,14 @@ test("systemStatus: watering, next schedule, nothing", () => {
   assert.deepEqual(systemStatus({ zones, settings: {}, state: { current: { zone: "z1", ends: 760 } } }, 700), { on: true, text: "Front · 1:00" });
   assert.equal(systemStatus({ zones, settings: {}, state: { next: {} } }, 700).text, "No schedule");
   assert.match(systemStatus({ zones, settings: {}, state: { next: { a: "2030-01-01T06:00:00", b: null } } }, 700).text, /^Next /);
+});
+
+test("wateringStatus: off, allowed, not allowed, level 3, unknown level", () => {
+  const now = new Date("2030-07-01T12:00:00");
+  const st = (w) => wateringStatus({ state: { watering: { level: 1, auto: true, text: "Any day", warnings: [], ...w } } }, now);
+  assert.equal(wateringStatus({ state: {} }), null);
+  assert.match(st({ allowed: true, until: "2030-07-01T18:00:00" }).text, /^Watering allowed until \d/);
+  assert.match(st({ allowed: false, next: "2030-07-01T16:00:00" }).text, /^No watering until \d/);
+  assert.equal(st({ allowed: false, next: null, level: 3 }).text, "No lawn watering allowed");
+  assert.match(st({ allowed: true, until: "2030-07-02T10:00:00", level: null }).rule, /^Drought level unknown/);
 });

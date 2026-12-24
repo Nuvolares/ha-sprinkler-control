@@ -60,6 +60,7 @@ class StatusSensor(_Base):
     def extra_state_attributes(self) -> dict[str, Any]:
         r, zones = self.ctl.runner, self.ctl.data.zones
         cur = r.current
+        w = r.snapshot()["watering"]
         name = lambda zid: zones.get(zid, {}).get("name", zid)  # noqa: E731
         return {
             "zone": name(cur["zone"]) if cur else None,
@@ -67,6 +68,9 @@ class StatusSensor(_Base):
             "queue": [name(q["zone"]) for q in r.queue],
             "rain_delay_until": self.ctl.data.settings.get("rain_delay_until"),
             "seasonal": self.ctl.data.settings.get("seasonal"),
+            "drought_level": w["level"] if w else None,
+            "watering_allowed": w["allowed"] if w else None,
+            "watering_rule": w["text"] if w else None,
             "last": self.ctl.data.history[0] if self.ctl.data.history else None,
         }
 

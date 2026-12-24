@@ -10,10 +10,28 @@ Go to **Settings → Devices & services → Sprinkler Control → Configure**:
 - **Zones:** add or remove a zone; for each one, its valve, name, icon, how long a tap waters (Tap run) and a safety maximum (Max run).
 - **Schedules:** days or every N days, start times, which sprinklers it waters, and minutes for each. They water one after another, in order.
 - **Rain & rules:** rain forecast, rain sensor, freeze limit, seasonal %, which phones are notified, and the pause between zones.
+- **Watering rules:** water only when local rules allow it (Georgia, see below).
 - **Rain delay:** pause all scheduled watering for some days, or clear the pause.
 - **History:** the last runs and skips.
 
 The settings card shows and edits the same settings. Everything the card can do, you can also do here or on the device page, so the card is optional.
+
+## Watering rules (Georgia)
+
+Off by default. Turn them on in the settings card (Rain & rules) or under Configure → Watering rules.
+
+| Drought level | Lawn watering |
+|---|---|
+| None or 1 | Any day, before 10 AM or after 4 PM |
+| 2 | Same hours; even house numbers Wednesday and Saturday, odd ones Thursday and Sunday |
+| 3 | Not allowed |
+
+- **While planning:** the card shows whether watering is allowed now, and what the rules would skip or cut short in each schedule.
+- **Schedules** don't start outside the allowed time, and stop when it ends. Watering by hand is not blocked.
+- **Drought level:** read twice a day from an official web page. The default is the Georgia EPD page, which covers the whole state; if your county has its own page, enter that instead. Your phones are told when the level changes. You can also set the level by hand.
+- **If the page can't be read,** the last known level stays in force and the card says so.
+
+This is a planning aid for spray irrigation of established lawns, based on Ga. Comp. R. & Regs. 391-3-30-.07. It doesn't know about exemptions (such as drip irrigation or new lawns) or local variances, so check with your water provider.
 
 ## Zone buttons
 
