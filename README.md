@@ -54,6 +54,7 @@ You can also use the built-in button `custom:sprinkler-control-card` (`entity: v
 ```yaml
 type: custom:sprinkler-control-settings-card
 display: tile      # button + popup; or "full" to show everything in the card
+look: theme        # or "dusk": charcoal and gold, matching the Dusk Dashboard card
 title: Sprinklers
 ```
 

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.0
+
+- Settings card: new **Look** setting. *Dusk* gives the card and its popup the charcoal panels, gold highlights and raised buttons of the Dusk Dashboard card. The default still follows your Home Assistant theme.
+
 ## 0.4.0
 
 - New: watering rules for Georgia (off by default). Schedules only water when it is allowed: before 10 AM or after 4 PM, on two days a week at drought level 2, and not at all at level 3.
