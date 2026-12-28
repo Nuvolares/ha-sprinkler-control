@@ -4,7 +4,7 @@ from __future__ import annotations
 
 DOMAIN = "sprinkler_control"
 NAME = "Sprinkler Control"
-VERSION = "0.5.0"
+VERSION = "0.5.1"
 
 STORAGE_KEY = DOMAIN
 STORAGE_VERSION = 1

@@ -48,3 +48,12 @@ test("wateringStatus: off, allowed, not allowed, level 3, unknown level", () => 
   assert.equal(st({ allowed: false, next: null, level: 3 }).text, "No lawn watering allowed");
   assert.match(st({ allowed: true, until: "2030-07-02T10:00:00", level: null }).rule, /^Drought level unknown/);
 });
+
+import { houseTime } from "../custom_components/sprinkler_control/frontend/sprinkler-control-card.js";
+test("clock follows the house, not the browser", () => {
+  const t = Date.UTC(2026, 11, 28, 4, 30); // Dec 27, 11:30 PM in New York
+  const f = (z) => { const d = houseTime(t, z); return [d.getDate(), d.getHours(), d.getMinutes()]; };
+  assert.deepEqual(f("America/New_York"), [27, 23, 30]);
+  assert.deepEqual(f("Europe/Berlin"), [28, 5, 30]);
+  assert.equal(+houseTime(t, "No/Zone"), t);
+});

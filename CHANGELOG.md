@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.1 — 2026-12-28
+
+- Clock, dates and times always follow Home Assistant's time zone, not the one of the browser you are looking from.
+
 ## 0.5.0
 
 - Settings card: new **Look** setting. *Dusk* gives the card and its popup the charcoal panels, gold highlights and raised buttons of the Dusk Dashboard card. The default still follows your Home Assistant theme.

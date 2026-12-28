@@ -18,7 +18,7 @@
  * The same settings are under Settings → Devices & services → Sprinkler Control → Configure.
  */
 
-const VERSION = "0.5.0";
+const VERSION = "0.5.1";
 const DOMAIN = "sprinkler_control";
 const DAYS = ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"];
 const Base = typeof HTMLElement !== "undefined" ? HTMLElement : class {};
@@ -47,8 +47,23 @@ export function nextForZone(programs, next, zoneId) {
   return best;
 }
 
-export function fmtNext(iso, now = new Date()) {
-  const d = new Date(iso);
+/** The clock of the house: a Date whose hours and day are those at Home Assistant's place, wherever the browser is. */
+let houseZone;
+export const setHouseZone = (hass) => { houseZone = hass?.config?.time_zone || houseZone; };
+export function houseTime(t = Date.now(), zone = houseZone) {
+  const d = new Date(t);
+  if (!zone || Number.isNaN(+d)) return d;
+  try {
+    const p = Object.fromEntries(new Intl.DateTimeFormat("en-US", { timeZone: zone, hourCycle: "h23", year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "numeric", second: "numeric" }).formatToParts(d).map((x) => [x.type, Number(x.value)]));
+    return new Date(p.year, p.month - 1, p.day, p.hour, p.minute, p.second);
+  } catch {
+    return d; // a browser that doesn't know the zone
+  }
+}
+
+export function fmtNext(iso, at = new Date()) {
+  const d = houseTime(iso);
+  const now = houseTime(at);
   const time = d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
   const day0 = new Date(now.getFullYear(), now.getMonth(), now.getDate());
   const diff = Math.round((new Date(d.getFullYear(), d.getMonth(), d.getDate()) - day0) / 86400000);
@@ -102,7 +117,7 @@ export function wateringStatus(data, now = new Date()) {
   let text;
   if (w.allowed) text = `Watering allowed until ${fmtNext(w.until, now).replace(/^Today /, "")}`;
   else text = w.next ? `No watering until ${fmtNext(w.next, now).replace(/^Today /, "")}` : "No lawn watering allowed";
-  const checked = w.auto && w.checked ? `checked ${new Date(w.checked).toLocaleDateString([], { month: "short", day: "numeric" })}` : w.auto ? "" : "set by hand";
+  const checked = w.auto && w.checked ? `checked ${houseTime(w.checked).toLocaleDateString([], { month: "short", day: "numeric" })}` : w.auto ? "" : "set by hand";
   return { ok: w.allowed, text, rule: `${level} · ${w.text}`, checked, warnings: w.warnings || [] };
 }
 
@@ -225,6 +240,7 @@ class SprinklerControlCard extends Base {
   }
 
   set hass(hass) {
+    setHouseZone(hass);
     this._hass = hass;
     hub.connect(hass);
     this._render();
@@ -788,7 +804,7 @@ class SettingsPanel {
     const zones = Object.fromEntries((d.zones || []).map((z) => [z.id, z.name]));
     const progs = Object.fromEntries((d.programs || []).map((p) => [p.id, p.name]));
     const rows = (d.state?.history || []).map((h) => {
-      const t = new Date(h.time);
+      const t = houseTime(h.time);
       const what = [h.program && progs[h.program], h.zone && zones[h.zone]].filter(Boolean).join(" · ");
       return `<div class="hist"><span class="t">${esc(t.toLocaleDateString([], { month: "short", day: "numeric" }))} ${esc(t.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }))}</span>
         <span class="r ${esc(h.result)}">${esc(String(h.result).replace("_", " "))}</span><span>${esc(what)}${h.note ? ` <span class="lbl">(${esc(h.note)})</span>` : ""}</span></div>`;
@@ -966,6 +982,7 @@ class SprinklerControlSettingsCard extends Base {
   }
 
   set hass(hass) {
+    setHouseZone(hass);
     this._hass = hass;
     hub.connect(hass);
     if (!this._built) this._render();
@@ -1056,6 +1073,7 @@ class FormEditor extends Base {
   }
 
   set hass(hass) {
+    setHouseZone(hass);
     this._hass = hass;
     this._render();
   }
